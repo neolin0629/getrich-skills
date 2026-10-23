@@ -188,6 +188,7 @@ def _run(*argv, tmp_home):
     env = dict(os.environ, HOME=str(tmp_home))
     env.pop("DOUBAO_SEARCH_API_KEY", None)
     env.pop("PARALLEL_API_KEY", None)
+    env.pop("DEEPSEEK_API_KEY", None)
     return subprocess.run([sys.executable, str(SCRIPTS / "gr_search.py"), *argv],
                           capture_output=True, text=True, env=env, timeout=60)
 

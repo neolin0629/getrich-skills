@@ -201,13 +201,33 @@ python3 tests/gr-search/benchmark/benchmark.py \
 ```
 
 只有显式 `collect` 才会联网、消耗源额度。它读取已有密钥配置但不复制或保存配置，
-关闭本地缓存、强制调用双源，每题只采集一次。源内部重试仍由现有适配器处理。
+关闭本地缓存，强制调用 `--collect-sources` 指定的源（默认豆包、Parallel、DeepSeek 三源），
+每题只采集一次。源内部重试仍由现有适配器处理。缺少某个源的密钥时该源记为失败，manifest 标为不完整。
 
 ```bash
 python3 tests/gr-search/benchmark/benchmark.py collect \
   --baseline-scripts /tmp/gr-baseline/scripts \
   --candidate-scripts skills/gr-search/scripts \
   --output /tmp/gr-benchmark-collected \
+  --budgets 15000 --repeats 3
+```
+
+### 来源组合对比
+
+比较「换掉或去掉某个源」时，两侧用同一份脚本、同一份三源 raw，只用
+`--baseline-sources` / `--candidate-sources` 限定各臂使用的来源。点名的源不在 raw 里时
+回放直接失败，不会把缺源当成该臂表现；`stats` 与错误行同样按来源过滤。
+回放的时效判定仍按完整的 `q`、objective 和关键词计算，不随臂内来源变化：两臂之间可比，
+但与只开部分来源的线上判定可能略有出入。`collect` 用逗号组合传 `--source`，
+需要 1.3.0 及以后的候选脚本，旧版脚本只能做 replay。
+
+```bash
+python3 tests/gr-search/benchmark/benchmark.py \
+  --baseline-scripts skills/gr-search/scripts \
+  --candidate-scripts skills/gr-search/scripts \
+  --raw-dir /tmp/gr-benchmark-collected/private/raw \
+  --output /tmp/gr-benchmark-arm-doubao-deepseek \
+  --baseline-sources doubao,parallel --candidate-sources doubao,deepseek \
   --budgets 15000 --repeats 3
 ```
 
@@ -590,3 +610,126 @@ R6 的泛 `related`、`links`、`阅读` 规则以本轮和当前 SKILL.md 为�
 - 技能格式检查及 `git diff --check` 通过。已安装副本未同步。
 
 具体文件、命令及限制见 [R8 优化记录](../../docs/gr-search-r8-fixes-2026-09-30.md)。
+
+### 2026-10-23 DeepSeek 接入实测（1.3.0）
+
+在已有三源接入工作区基础上，先固定脚本副本，再关闭本地缓存采集全部 32 题。
+每题各调用豆包、Parallel basic、DeepSeek 一次，共 96 次逻辑调用，全部成功且脚本哈希未变化。
+配对双方共用同一份 raw、15000 字符预算：基线为豆包 + Parallel，候选为豆包 + DeepSeek。
+每臂完成一轮独立 Agent 作答，共 64 份答案；A/B 身份按类别交叉平衡，作答者未读映射或评分要点。
+所有 END_INPUT 的字符数、SHA-256 以及引用原文、URL 均与对应匿名 packet 匹配；这项机械检查不代替事实核验。
+材料页头仍保留 `doubao`、`parallel`、`deepseek` 来源标签，因此本轮仅隐藏 A/B 映射，
+不属于严格的提供商盲测；不据此声称统计显著或未见题泛化效果。
+
+采集命令（固定副本与数据位于仓库外）：
+
+```bash
+python3 tests/gr-search/benchmark/benchmark.py collect \
+  --baseline-scripts /private/tmp/gr-search-ds-20261023-run1/scripts \
+  --candidate-scripts /private/tmp/gr-search-ds-20261023-run1/scripts \
+  --baseline-sources doubao,parallel --candidate-sources doubao,deepseek \
+  --output /private/tmp/gr-search-ds-20261023-run1/collected \
+  --budgets 15000 --repeats 1
+```
+
+本轮耗时为每源调用计时，含本地 transport 开销，不含作答与核验。p95 使用最近秩，样本各 32 次。
+本地缓存关闭不代表上游没有缓存，不以本表推断生产延迟分布。
+
+| 源 | p50 | p95 | 返回条数 |
+| --- | ---: | ---: | ---: |
+| 豆包 | 0.393s | 1.312s | 320 |
+| Parallel basic | 1.942s | 5.729s | 320 |
+| DeepSeek | 0.395s | 0.545s | 320 |
+
+#### 单轮答案覆盖结果
+
+独立评分者逐 `checks` 核对答案、输入支持及官方参考：完整 1、部分 0.5、漏项/冲突/证据不足 0。
+官方资料无法独立核验的 C2、C3、C8、D6 在两臂同时排除，剩余 28 题。
+每题先按自己的要点数归一化，再对题目等权平均并乘 100；不是把字符数、URL 命中数或来源数量当作质量。
+天气题只检查日期和预报自洽，不认证天气实况；评分者的外部核验不能补足作答输入的证据缺口。
+
+| 类别 | 计分题数 | 豆包 + Parallel basic | 豆包 + DeepSeek |
+| --- | ---: | ---: | ---: |
+| 中文资料 | 5 | 83.33 | 100.00 |
+| 英文文档 | 8 | 90.63 | 84.38 |
+| 时效信息 | 8 | 90.63 | 92.19 |
+| 直答 | 7 | 100.00 | 98.21 |
+| 全部 | 28 | 91.67 | 92.86 |
+
+候选逐题 4 胜、18 平、6 负。C1 的 NeedUrl 规则和 T2 的版本信息明显补齐，
+但 E1 丢失 KeyboardInterrupt 特例，E7 缺少本地归档按内容识别、远程归档默认不解包的明确证据。
+两臂 T4 均引用了错误发布日期，被官方核验纠正并扣分。总分小幅上涨不能掩盖英文技术资料的损失，
+也不能将本题集中文五题的成绩推成所有中文检索的优势。
+
+因此保留现有默认三源选择和 Parallel 主抓通路，允许按次使用豆包 + DeepSeek 降低搜索成本；
+本轮没有对默认三源的最终答案重新评分，不能声称三源一定优于两源。
+没有多轮重复、未见题验证或全展示结果噪声标注；不宣称统计显著、普遍提质或更低 token 消耗。
+`answers-A.json`、`answers-B.json`、`blind-grades.json`、`answer-audit.json` 和
+`comparison-summary.json` 位于上面的临时目录；评分文件名不代表已完成严格的提供商匿名。
+
+#### 抓取与实现验证
+
+另外对 10 个相同 URL 比较 Parallel HTTP Extract 全文模式（每页 100000 字符上限）与 DeepSeek Fetch。
+Parallel 10/10 返回正文、DeepSeek 9/10；后者维基样本返回 404。成功请求耗时中位数分别 1.84s、7.80s。
+DeepSeek 抓到全部四个火山文档页面，但这不能证明其执行了 JavaScript。
+9 个成功页去转义后均无 Markdown 链接；MDN Promise.all 页为 5230 对 21249 字符，
+逐段核对发现多个代码示例在 DeepSeek 返回中缺失，不能把字符更少解释为更好的去噪。
+两次 `need_content=true` 定向搜索同样未恢复 MDN 英文结果的示例。这些是固定样本观察，不是全网成功率或覆盖率。
+
+4 次 DeepSeek 语法探针验证了本轮多站点 OR、域名排除及同日时间窗口的表现，另做语言过滤探针。
+时间窗口样本的日期是边界当天北京时间零点对应的 UTC；官方没有承诺边界与时区，不将样本推成通用保证。
+
+本轮增量修改：
+
+- 新增 `fetch --source auto|parallel|deepseek`；默认仍为 Parallel 主抓、DeepSeek 补抓，显式单源不调用另一家。
+- 任一排除域名放不进 query 时跳过 DeepSeek，避免放宽限制；显式时间上限无论过去或未来都保留。
+- 还原 Markdown 转义时保留等长反引号界定的完整行内代码，包括内嵌短反引号和跨行跨度。
+- 修正文档的时间预算承诺：100 秒用于调度和压缩 socket timeout，不是严格的请求总墙钟上限。
+
+实际验证命令与结果：
+
+```bash
+# 系统 Python 3.9.6：1204 passed
+uv run --offline --python "$(which python3)" --with pytest --with click pytest tests/gr-search/ -q
+# Python 3.10：1204 passed，5 subtests passed
+uv run --python 3.10 --with pytest --with click pytest tests/gr-search/ -q
+# benchmark 基础设施：13 项通过
+python3 -m unittest discover -s tests/gr-search/benchmark -p 'test_*.py' -q
+# Skill is valid!
+uv run --offline --python "$(which python3)" --with pyyaml python \
+  /Users/linnan/.codex/skills/.system/skill-creator/scripts/quick_validate.py skills/gr-search
+git diff --check
+```
+
+新增显式 DeepSeek 抓取入口另用官方指南页面实测，1500 字符预算内返回计费条款，未调用 Parallel。
+未提交改动，也未同步 `~/.agents/skills/gr-search/` 已安装副本。原始响应、匿名输入、答案和审计记录仅存
+`/private/tmp/gr-search-ds-20261023-run1/`，临时目录清理后需重新采集，不能只凭本文恢复评测。
+
+#### 四组来源组合的证据盲评（同日另一轮采集）
+
+另一轮独立采集同样 32 题、三源各 32 次调用全部成功，再用 `--baseline-sources` / `--candidate-sources`
+从同一份 raw 回放四组：A 豆包 + Parallel、B 三源、C 豆包 + DeepSeek、D Parallel + DeepSeek，预算 15000。
+回放前已按实测校准映射（DeepSeek 权威度只映射 4、Fetch 去转义、代表缺日期时沿用同 URL 日期）。
+这一轮不作答，直接评证据：8 个评审 Agent 各评 4 题（每类 1 题），四组证据每题随机标为 W/X/Y/Z，
+逐 `checks` 判 2 支持 / 1 部分 / 0 无，并粗估噪声占比；32 题均确认读完四个结束标记。
+页头 stats 行仍写着来源名，因此同样**不是严格的提供商盲测**；单轮、单评审，不宣称统计显著。
+
+| 组合 | 证据覆盖 | 满分题 | 噪声 | 中文资料 | 时效信息 | 直答 | 英文文档 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A 豆包 + Parallel | 96.5% | 26 | 0.38 | 92.2% | 98.4% | 100% | 95.3% |
+| B 三源 | 94.9% | 24 | 0.44 | 93.8% | 98.4% | 100% | 87.5% |
+| C 豆包 + DeepSeek | 93.5% | 21 | 0.41 | 97.9% | 94.8% | 100% | 81.2% |
+| D Parallel + DeepSeek | 95.6% | 25 | 0.37 | 100% | 93.2% | 93.8% | 95.3% |
+
+相对 A 逐题（差值 >0.05 记胜负）：B 1 胜 3 负 28 平，输 E1、E7、E8；C 2 胜 8 负 22 平；
+D 3 胜 4 负 25 平，最大损失是 D1（-0.50）。参考 URL 出现在证据中的题数：A 29、B 29、C 18、D 28；
+单源召回参考 URL：Parallel 28、DeepSeek 12、豆包 8；三源各自约 93% 的 URL 互不重合。
+
+与上一节作答评测一致的部分：用 DeepSeek 替换 Parallel 提升中文资料、损失英文技术资料，E1、E7 在两轮都输。
+新增的观察：固定 15000 预算下三源并不优于两源——结果从 20 条摊到 30 条，单条正文变短、噪声最高，
+英文文档的损失与此相符。这一轮没有测更大预算或降低 `weight_deepseek` 的三源配置。
+评分文件与映射只存在本轮 scratchpad，清理后需重新采集。
+
+据此把搜索默认改回 `--source both`（豆包 + Parallel），DeepSeek 改为显式启用
+（`--source all` 或 `doubao,deepseek` 等组合），抓取仍默认由 DeepSeek 兜底。
+上一节「保留现有默认三源选择」的结论以本节为准。

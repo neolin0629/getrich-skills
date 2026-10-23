@@ -32,6 +32,27 @@ FULLWIDTH_FENCE = "＜＜＜ 搜索结果结束 ＞＞＞"
 HUGE = "X" * 10000  # 上游字段的"超长"样本，用于验预算不被单字段击穿
 
 
+@pytest.fixture(autouse=True)
+def _deepseek_offline(monkeypatch):
+    """DeepSeek 是新增的可选源：用户机器上一旦配了密钥，未注入假函数的老用例就会真的联网。
+
+    默认清掉环境变量并让 _deepseek_post 直接失败；需要它的用例自行 monkeypatch 覆盖。
+    抛出的异常会被源层的兜底吞成普通失败，所以另行记录调用、在 teardown 断言为零。
+    """
+    import sources
+
+    monkeypatch.delenv(cfgmod.DEEPSEEK_ENV, raising=False)
+    calls = []
+
+    def blocked(*args, **kwargs):
+        calls.append(args[1] if len(args) > 1 else kwargs.get("path"))
+        raise AssertionError("用例不得调用真实的 DeepSeek 接口")
+
+    monkeypatch.setattr(sources, "_deepseek_post", blocked)
+    yield
+    assert not calls, f"用例意外调用了 DeepSeek 接口：{calls}"
+
+
 @pytest.fixture
 def doc():
     """构造 Merged 的工厂，只覆盖关心的字段。"""

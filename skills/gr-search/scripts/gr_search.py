@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""gr-search：豆包搜索 + Parallel 双路融合检索。
+"""gr-search：豆包搜索 + Parallel + DeepSeek 多路融合检索。
 
 用法:
     python3 gr_search.py search "查询词" [选项]
     python3 gr_search.py fetch <url> [<url> ...] [--max-chars N]
-    python3 gr_search.py config set-key doubao|parallel | show | path | doctor
+    python3 gr_search.py config set-key doubao|parallel|deepseek | show | path | doctor
 
 设计要点:
-- 默认双源并行、等权 RRF 融合，按字符预算压缩输出
+- 默认豆包 + Parallel 并行、等权 RRF 融合，按字符预算压缩输出；DeepSeek 需用 --source 显式启用
 - 全量结果落盘 JSON，agent 追问时直接读文件，不必重新搜索
-- 任一源失败不影响另一源，输出里显式标注失败原因
+- 任一源失败不影响其他源，输出里显式标注失败原因
 - --dry-run 打印请求体但不发请求，用于核对豆包的 PascalCase 字段名
 """
 
@@ -37,6 +37,9 @@ import sources
 _SLUG = re.compile(r"[^\w一-鿿-]+")
 # 一页正文至少要留这么多字符才值得展示，否则只是标题+链接的空壳
 _MIN_FETCH_BODY = 200
+# fetch 整条命令的时间上限：Parallel Extract 最长 60 秒，DeepSeek 补抓只用剩下的时间，
+# 合计留在 agent Bash 默认 120 秒超时之内，否则命令被杀、已抓到的正文也一并丢失
+_FETCH_DEADLINE_SECONDS = 100
 # 上游拼进来的告警/错误详情（含失败 URL 与 error_type）同样要限长
 _MAX_WARNING = 200
 _MAX_FETCH_ERROR = 400
@@ -75,6 +78,29 @@ def parallel_session_id(results: list[sources.SourceResult], generated: str) -> 
     return None
 
 
+SOURCE_NAMES = ("doubao", "parallel", "deepseek")
+_SOURCE_ALIASES = {"all": SOURCE_NAMES, "both": ("doubao", "parallel")}
+
+
+def parse_sources(value: str) -> tuple[str, ...] | None:
+    """解析 --source，返回按固定顺序排列的来源；不合法返回 None。
+
+    默认 both（豆包 + Parallel）。2026-10-23 的 32 题盲评里，固定预算下三源并不优于两源，
+    DeepSeek 因此改为显式启用（all 或点名 deepseek）；点名后缺密钥会如实报失败。
+    """
+    picked: list[str] = []
+    for part in (value or "").split(","):
+        part = part.strip().lower()
+        if part in _SOURCE_ALIASES:
+            picked += _SOURCE_ALIASES[part]
+        elif part in SOURCE_NAMES:
+            picked.append(part)
+        else:
+            return None
+    ordered = tuple(name for name in SOURCE_NAMES if name in picked)
+    return ordered or None
+
+
 def validate_search_args(args: argparse.Namespace) -> str | None:
     """校验用户输入，返回错误信息；合法返回 None。
 
@@ -88,9 +114,13 @@ def validate_search_args(args: argparse.Namespace) -> str | None:
     if args.budget is not None and args.budget < 1:
         # 静默回退到默认 15000 更糟：用户以为限住了输出，实际没有
         return f"--budget 必须 ≥ 1（收到 {args.budget}）"
-    if args.source == "parallel" and args.type == "image":
-        # Parallel 没有图片检索，这个组合会变成一个源都不调的静默空操作
-        return "--source parallel 不支持 --type image（图片搜索只有豆包提供），请改用 --source doubao"
+    parsed = parse_sources(args.source)
+    if parsed is None:
+        return (f"--source 不合法：{args.source}（可选 all / both / doubao / parallel / deepseek，"
+                "可用逗号组合，如 doubao,deepseek）")
+    if args.type == "image" and "doubao" not in parsed:
+        # 只有豆包有图片检索，这个组合会变成一个源都不调的静默空操作
+        return f"--source {args.source} 不支持 --type image（图片搜索只有豆包提供），请改用 --source doubao"
     if args.time_range and not sources.valid_time_range(args.time_range):
         return f"--time-range 不合法：{args.time_range}（{sources.TIME_RANGE_HINT}）"
     if args.after_date and not sources.valid_date(args.after_date):
@@ -114,6 +144,10 @@ def run_search(args: argparse.Namespace, cfg: dict) -> int:
     objective = (args.objective or "").strip() or query
     keywords = args.pq or []
     image_mode = args.type == "image"
+    # DeepSeek 与豆包同样吃短关键词，复用 --q；但上限是 128 字符且支持多词，不沿用豆包的 100 截断。
+    # 原句另作 ori_question 发送，供上游理解意图。
+    deepseek_terms = (args.q or "").strip() or query
+    selected = parse_sources(args.source)
 
     # 秒级时间戳会在同一秒内的并发/连续调用间碰撞（session 混用、落盘互相覆盖），
     # 加个随机后缀保证同一进程内每次调用都是唯一的。
@@ -128,11 +162,14 @@ def run_search(args: argparse.Namespace, cfg: dict) -> int:
     #   位置参数写「北京天气」、--q 写「北京今日最高温」是推荐用法；
     # - 也不能扫没发出去的内容：被截到 100 字符外的 --q 尾巴、第 6 个 --pq、
     #   以及本次禁用的那个源的专属参数，都只会带来无谓的 120 秒缓存 miss。
-    use_doubao = args.source in ("both", "doubao")
-    use_parallel = args.source in ("both", "parallel") and not image_mode
+    use_doubao = "doubao" in selected
+    use_parallel = "parallel" in selected and not image_mode
+    use_deepseek = "deepseek" in selected and not image_mode
     probe_parts = [doubao_query] if use_doubao else []
     if use_parallel:
         probe_parts += [objective, *sources.normalize_keywords(keywords)]
+    if use_deepseek:
+        probe_parts.append(deepseek_terms)
     # --time-range 是比任何关键词都明确的时效诉求，却一度完全不参与判定：
     # `天气 --time-range OneDay` 仍然可以命中 30 分钟前的缓存。
     fresh_probe = " ".join(t for t in probe_parts if t)
@@ -174,19 +211,23 @@ def run_search(args: argparse.Namespace, cfg: dict) -> int:
             else:
                 print(result.request["url"])
                 print(json.dumps(result.request["payload"], ensure_ascii=False, indent=2))
+            for warning in result.warnings:
+                print(f"⚠ {warning}")
 
         if use_doubao:
             show("doubao", sources.doubao_search(cfg, doubao_query, opts, dry_run=True))
         if use_parallel:
             show("parallel", sources.parallel_search(cfg, objective, keywords, opts, dry_run=True))
+        if use_deepseek:
+            show("deepseek", sources.deepseek_search(cfg, deepseek_terms, query, opts, dry_run=True))
         return 0
 
     started = time.monotonic()
     results: list[sources.SourceResult] = []
 
-    # 两个源都必须兜住意外异常再返回 SourceResult，而不是向上抛——
+    # 每个源都必须兜住意外异常再返回 SourceResult，而不是向上抛——
     # 否则卡片短路分支（下面直接同步调用，不经过线程池）会被单个源的崩溃拖垮整个命令，
-    # 违背"任一源失败不影响另一源"的设计承诺。
+    # 违背"任一源失败不影响其他源"的设计承诺。
     def call_doubao() -> sources.SourceResult:
         try:
             return sources.doubao_search(cfg, doubao_query, opts)
@@ -199,28 +240,36 @@ def run_search(args: argparse.Namespace, cfg: dict) -> int:
         except Exception as exc:
             return sources.SourceResult("parallel", error=sources.redact(f"{type(exc).__name__}: {exc}", cfg))
 
-    # 显式省调用模式才先查豆包；默认并行，避免未命中卡片时累加两路延迟。
+    def call_deepseek() -> sources.SourceResult:
+        try:
+            return sources.deepseek_search(cfg, deepseek_terms, query, opts)
+        except Exception as exc:
+            return sources.SourceResult("deepseek", error=sources.redact(f"{type(exc).__name__}: {exc}", cfg))
+
+    others = [call for call, used in ((call_parallel, use_parallel), (call_deepseek, use_deepseek)) if used]
+
+    # 显式省调用模式才先查豆包；默认并行，避免未命中卡片时累加多路延迟。
     shortcircuit = (
         (getattr(args, "card_shortcircuit", False) or cfg.get("card_shortcircuit", False))
         and not args.force_all
         and use_doubao
-        and use_parallel
+        and bool(others)
     )
+
+    def run_parallel(calls) -> list[sources.SourceResult]:
+        if not calls:
+            return []
+        with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+            futures = [pool.submit(call) for call in calls]
+            return [future.result() for future in futures]
 
     if shortcircuit:
         first = call_doubao()
         results.append(first)
         if not first.cards:
-            results.append(call_parallel())
+            results += run_parallel(others)
     else:
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            futures = []
-            if use_doubao:
-                futures.append(pool.submit(call_doubao))
-            if use_parallel:
-                futures.append(pool.submit(call_parallel))
-            for future in futures:
-                results.append(future.result())
+        results += run_parallel(([call_doubao] if use_doubao else []) + others)
 
     # ---------------- 汇总
     docs, cards, stats, errors = [], [], [], []
@@ -247,9 +296,10 @@ def run_search(args: argparse.Namespace, cfg: dict) -> int:
         "freshness_request": {"fresh": bool(args.fresh), "time_range": args.time_range},
         "effective_dedup_threshold": 1.0, "dedup_mode": "exact_body",
         "fusion": {key: cfg["fusion"][key] for key in
-                   ("weight_doubao", "weight_parallel", "rrf_k", "dedup_jaccard")},
+                   ("weight_doubao", "weight_parallel", "weight_deepseek", "rrf_k", "dedup_jaccard")},
         "dispatch": "card_shortcircuit" if shortcircuit else
-                    ("parallel" if use_doubao and use_parallel else "single"),
+                    ("parallel" if len(results) > 1 else "single"),
+        "requested_sources": list(selected),
         "sources": {r.source: {"elapsed": round(r.elapsed, 3), "cached": r.cached,
                                "count": len(r.docs), "failed": bool(r.error)} for r in results},
     }
@@ -334,6 +384,46 @@ def _fit_warnings(warnings: list[str], budget: int) -> list[str]:
     return lines
 
 
+def _deepseek_fallback(cfg: dict, urls: list[str], objective: str | None, pages: list[dict],
+                       error: str | None, warnings: list[str],
+                       deadline: float | None = None) -> tuple[list[dict], str | None, list[str]]:
+    """Parallel Extract 没给出正文的 URL 改用 DeepSeek Fetch 补抓。
+
+    判据是「有没有拿到正文」而不是 Parallel 报没报错：errors[] 里的 URL、整体失败、
+    返回了页面但正文为空，三种情况都要补。按规范化 URL 对齐，避免同一页重复抓。
+    """
+    if not ((cfg.get("deepseek") or {}).get("fetch_fallback", True) and sources.deepseek_available(cfg)):
+        return pages, error, warnings
+    # 与 parallel_extract 同一份 20 条截断，否则会去抓 Parallel 已告警「已丢弃」的 URL
+    targets = urls[:20]
+    filled = {fusion.canonical_url(p.get("url") or "") for p in pages if (p.get("content") or "").strip()}
+    missing = list(dict.fromkeys(u for u in targets if fusion.canonical_url(u) not in filled))
+    if not missing:
+        return pages, error, warnings
+    try:
+        fetched, failures = sources.deepseek_fetch(cfg, missing, deadline=deadline)
+    except Exception as exc:  # 兜底不能把已有的 Parallel 结果一起拖垮
+        fetched, failures = [], [f"{type(exc).__name__}: {exc}"]
+    if fetched:
+        replaced = {fusion.canonical_url(p["url"]) for p in fetched}
+        kept = [p for p in pages if fusion.canonical_url(p.get("url") or "") not in replaced]
+        order = {fusion.canonical_url(u): i for i, u in enumerate(targets)}
+        pages = sorted(kept + fetched,
+                       key=lambda p: order.get(fusion.canonical_url(p.get("url") or ""), len(order)))
+        note = "整页正文经本地选段" if objective else "整页正文"
+        if not failures:
+            # Parallel 报失败的 URL 都已补上，留着那条告警只会让人以为页面缺失
+            warnings = [w for w in warnings if not re.match(r"^\d+ 个 URL 抓取失败: ", w)]
+        warnings.append(f"{len(fetched)} 个 URL 由 DeepSeek Fetch 补抓（{note}，非 Parallel 按目标摘录）")
+        if error:
+            warnings.append(f"Parallel 抓取失败: {error}")
+            error = None
+    if failures:
+        tail = " 等" if len(failures) > 3 else ""
+        warnings.append(f"DeepSeek 补抓失败 {len(failures)} 个: " + "; ".join(failures[:3]) + tail)
+    return pages, error, warnings
+
+
 def run_fetch(args: argparse.Namespace, cfg: dict) -> int:
     if args.max_chars < 1:
         print(f"--max-chars 必须 ≥ 1（收到 {args.max_chars}）", file=sys.stderr)
@@ -344,12 +434,29 @@ def run_fetch(args: argparse.Namespace, cfg: dict) -> int:
         print("URL 列表不能为空", file=sys.stderr)
         return 2
 
+    deadline = time.monotonic() + _FETCH_DEADLINE_SECONDS
+    fetch_source = getattr(args, "source", "auto")
     try:
-        pages, error, warnings = sources.parallel_extract(
-            cfg, urls, args.objective, args.max_chars, session_id=args.session_id
-        )
+        if fetch_source == "deepseek":
+            pages, error, warnings = [], None, []
+            if not cfg["deepseek"].get("enabled", True):
+                error = "已在配置中禁用（deepseek.enabled=false）"
+            elif not cfgmod.deepseek_key(cfg)[0]:
+                error = "缺少 DeepSeek API Key（运行 config doctor 查看）"
+            else:
+                if len(urls) > 20:
+                    warnings.append(f"仅抓取前 20 个 URL，已丢弃 {len(urls) - 20} 个")
+                pages, failures = sources.deepseek_fetch(cfg, urls[:20], deadline=deadline)
+                warnings += [f"DeepSeek 抓取失败: {failure}" for failure in failures]
+        else:
+            pages, error, warnings = sources.parallel_extract(
+                cfg, urls, args.objective, args.max_chars, session_id=args.session_id
+            )
     except Exception as exc:
         pages, error, warnings = [], f"{type(exc).__name__}: {exc}", []
+    if fetch_source == "auto":
+        pages, error, warnings = _deepseek_fallback(cfg, urls, args.objective, pages, error, list(warnings),
+                                                    deadline=deadline)
     error = sources.redact(error, cfg) if error else None
     warnings = [sources.redact(warning, cfg) for warning in warnings]
     # 部分失败的 warning 里拼着上游返回的 URL 和 error_type，是不可信内容，
@@ -394,6 +501,8 @@ def run_fetch(args: argparse.Namespace, cfg: dict) -> int:
         header = f"[{index}] {render.field(page.get('title'), title_cap) or '(无标题)'}"
         if page.get("publish"):
             header += f" · {render.field(page['publish'], 10)}"
+        if page.get("via") == "deepseek":
+            header += " · DeepSeek 抓取" if fetch_source == "deepseek" else " · DeepSeek 补抓"
         heads.append((header, render.field(page.get("url"), url_cap)))
 
     # 页数多、预算紧时，均分会让每页都分不到正文空间，最终输出一串只有标题和链接的
@@ -416,7 +525,17 @@ def run_fetch(args: argparse.Namespace, cfg: dict) -> int:
         # 每页分到剩余预算里均等的一份，前面页省下的额度自然滚给后面
         share = remaining // (shown - index)
         room = share - len(header) - len(url) - 4
-        body = render.truncate(render.defang(pages[index].get("content") or ""), room) if room > 0 else ""
+        content = pages[index].get("content") or ""
+        if room <= 0:
+            body = ""
+        elif args.objective and pages[index].get("via") == "deepseek":
+            # DeepSeek Fetch 只给整页正文，没有按目标摘录；用本地选段代替从页首截断
+            body = render.select_passages(content, room, args.objective)
+            if len(body.strip()) < _MIN_FETCH_BODY // 4:
+                # 选段只剩「代码块未展开」之类的占位时，不如直接从页首截断
+                body = render.truncate(render.defang(content), room)
+        else:
+            body = render.truncate(render.defang(content), room)
         chunk = [header, url, "", body, ""]
         blocks += chunk
         remaining -= sum(len(line) + 1 for line in chunk)
@@ -450,7 +569,7 @@ def run_config(args: argparse.Namespace, cfg: dict) -> int:
 
     if args.op == "set-key":
         if not args.target:
-            print("请指定目标：config set-key doubao 或 config set-key parallel", file=sys.stderr)
+            print("请指定目标：config set-key doubao / parallel / deepseek", file=sys.stderr)
             return 2
         return cfgmod.prompt_and_store_key(args.target)
 
@@ -463,11 +582,15 @@ def run_config(args: argparse.Namespace, cfg: dict) -> int:
         redacted = json.loads(json.dumps(cfg))
         redacted["doubao"]["api_key"] = cfgmod.mask(str(cfg["doubao"].get("api_key") or ""))
         redacted["parallel"]["api_key"] = cfgmod.mask(str(cfg["parallel"].get("api_key") or ""))
+        redacted["deepseek"]["api_key"] = cfgmod.mask(str(cfg["deepseek"].get("api_key") or ""))
+        deepseek_secret, deepseek_origin = cfgmod.deepseek_key(cfg)
         print(f"配置文件: {cfgmod.CONFIG_PATH}")
         print(f"豆包密钥: {cfgmod.mask(doubao_secret)}（来源 {doubao_origin}，"
               f"指纹 {cfgmod.fingerprint(doubao_secret)}）")
         print(f"Parallel 密钥: {cfgmod.mask(parallel_secret)}（来源 {parallel_origin}，"
               f"指纹 {cfgmod.fingerprint(parallel_secret)}）")
+        print(f"DeepSeek 密钥: {cfgmod.mask(deepseek_secret)}（来源 {deepseek_origin}，"
+              f"指纹 {cfgmod.fingerprint(deepseek_secret)}）")
         print(json.dumps(redacted, ensure_ascii=False, indent=2))
         return 0
 
@@ -485,6 +608,17 @@ def run_config(args: argparse.Namespace, cfg: dict) -> int:
         print(f"  未配置。请你本人在终端运行：python3 {Path(__file__).resolve()} config set-key doubao")
         print(f"  或设置环境变量 {cfgmod.DOUBAO_ENV}")
     print(f"  接口: {cfgmod.DOUBAO_URL}（Custom 版）")
+
+    deepseek_secret, deepseek_origin = cfgmod.deepseek_key(cfg)
+    print(f"\n[DeepSeek] 密钥: {cfgmod.mask(deepseek_secret)}（来源 {deepseek_origin}，"
+          f"指纹 {cfgmod.fingerprint(deepseek_secret)}）")
+    if not cfg["deepseek"].get("enabled", True):
+        print("  已在配置中禁用（deepseek.enabled=false）")
+    elif not deepseek_secret:
+        print(f"  未配置：搜索默认不用它，fetch 也不会补抓。请你本人在终端运行：python3 {Path(__file__).resolve()} config set-key deepseek")
+        print(f"  或设置环境变量 {cfgmod.DEEPSEEK_ENV}")
+    print(f"  接口: {cfgmod.DEEPSEEK_BASE}/v1/tools/search | /v1/tools/fetch"
+          f"（fetch 兜底: {'开' if cfg['deepseek'].get('fetch_fallback', True) else '关'}）")
 
     parallel_secret, parallel_origin = cfgmod.parallel_key(cfg)
     env_name = cfg["parallel"].get("api_key_env") or cfgmod.PARALLEL_ENV_DEFAULT
@@ -520,15 +654,16 @@ def run_config(args: argparse.Namespace, cfg: dict) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="gr_search.py", description="豆包 + Parallel 双路融合搜索")
+    parser = argparse.ArgumentParser(prog="gr_search.py", description="豆包 + Parallel + DeepSeek 多路融合搜索")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     search = sub.add_parser("search", help="搜索")
     search.add_argument("query")
-    search.add_argument("--q", help="豆包用的单个短语（≤100 字符，豆包不支持多词搜索）")
+    search.add_argument("--q", help="豆包与 DeepSeek 用的短语（豆包 ≤100 字符且不支持多词；DeepSeek ≤128 字符）")
     search.add_argument("--objective", help="Parallel 用的自然语言目标")
     search.add_argument("--pq", action="append", help="Parallel 关键词，可重复")
-    search.add_argument("--source", default="both", choices=["both", "doubao", "parallel"])
+    search.add_argument("--source", default="both",
+                        help="both（默认，豆包+Parallel）| all（三源）| doubao | parallel | deepseek，可逗号组合")
     search.add_argument("--type", default="web", choices=["web", "image"])
     search.add_argument("--profile", choices=["compact", "standard", "full"])
     search.add_argument("--budget", type=int, help="输出字符预算，优先于 --profile")
@@ -550,20 +685,22 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--no-cache", action="store_true")
     search.add_argument("--no-dump", action="store_true")
     dispatch = search.add_mutually_exclusive_group()
-    dispatch.add_argument("--force-all", action="store_true", help="覆盖配置中的卡片短路，强制双源并行")
-    dispatch.add_argument("--card-shortcircuit", action="store_true", help="先查豆包，命中卡片后省略 Parallel")
+    dispatch.add_argument("--force-all", action="store_true", help="覆盖配置中的卡片短路，强制多源并行")
+    dispatch.add_argument("--card-shortcircuit", action="store_true", help="先查豆包，命中卡片后省略其他源")
     search.add_argument("--dry-run", action="store_true")
     search.add_argument("--json", action="store_true")
 
     fetch = sub.add_parser("fetch", help="抓取网页正文（对 SPA 文档站有效）")
     fetch.add_argument("urls", nargs="+")
+    fetch.add_argument("--source", choices=["auto", "parallel", "deepseek"], default="auto",
+                       help="auto（默认：Parallel 后由 DeepSeek 补抓）| parallel | deepseek")
     fetch.add_argument("--objective")
     fetch.add_argument("--max-chars", type=int, default=12000)
     fetch.add_argument("--session-id", help="复用某次 search 落盘 JSON 里的 session_id 以串联上下文")
 
     conf = sub.add_parser("config", help="配置与诊断")
     conf.add_argument("op", choices=["set-key", "show", "path", "doctor", "migrate-defaults"])
-    conf.add_argument("target", nargs="?", choices=["doubao", "parallel"])
+    conf.add_argument("target", nargs="?", choices=list(cfgmod.KEY_TARGETS))
     conf.add_argument("--apply", action="store_true", help="应用 migrate-defaults 预览的行为设置")
 
     return parser

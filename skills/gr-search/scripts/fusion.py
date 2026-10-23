@@ -157,8 +157,12 @@ class Merged:
         urls = [self.url, *self.also_urls, doc.url]
         if len(doc.body or "") > len(self.body or ""):
             representative = _from_doc(doc)
+            # 新代表缺日期时沿用同一 URL 已有的日期：DeepSeek 摘要常常最长而只有 59% 带日期，
+            # 直接覆盖会抹掉豆包给的发布时间，时效加权随之失效。权威度、分数仍随代表切换。
+            previous_publish = self.publish
             for name in ("url", "title", "body", "site", "publish", "authority", "rank_score", "ruyi", "body_source"):
                 setattr(self, name, getattr(representative, name))
+            self.publish = self.publish or previous_publish
         self.also_urls = list(dict.fromkeys(u for u in urls if u and u != self.url))
         for image in doc.images:
             if image not in self.images:
@@ -466,6 +470,7 @@ def rank(merged: list[Merged], cfg: dict, fresh: bool = False, strong_fresh: boo
     weights = {
         "doubao": float(conf.get("weight_doubao", 1.0)),
         "parallel": float(conf.get("weight_parallel", 1.0)),
+        "deepseek": float(conf.get("weight_deepseek", 1.0)),
     }
 
     for item in merged:

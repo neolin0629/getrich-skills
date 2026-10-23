@@ -767,6 +767,11 @@ def _fit_body(body: str, share: int, indent: str = "    ", query: str = "",
     return out
 
 
+def select_passages(body: str, share: int, query: str) -> str:
+    """按 query 从整页正文里选段，结果不超过 share 个字符。供 fetch 的 DeepSeek 补抓页使用。"""
+    return "\n".join(_fit_body(body, share, indent="", query=query))
+
+
 def _meta_line(index: int, item: Merged, budget: int = _META_LINE_CAP) -> str:
     """元信息行。除 AUTHORITY_LABEL（本地常量表）外每一项都来自上游，一律走 field()。
 
@@ -787,7 +792,7 @@ def _meta_line(index: int, item: Merged, budget: int = _META_LINE_CAP) -> str:
     if item.authority in AUTHORITY_LABEL:
         bits.append(AUTHORITY_LABEL[item.authority])
     if len(item.sources) >= 2:
-        bits.append("双源")
+        bits.append("三源" if len(item.sources) >= 3 else "双源")
     if item.ruyi:
         # RuyiInfo.Type 是上游原样返回的字符串，不是我们的枚举
         bits.append(f"如意·{field(item.ruyi, label_cap)}")

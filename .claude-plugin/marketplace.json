@@ -11,7 +11,7 @@
   "plugins": [
     {
       "name": "getrich-skills",
-      "description": "All GetRich skills: dual-source web search, Chinese typography, writing and content review, and Obsidian note cleanup.",
+      "description": "All GetRich skills: multi-source web search, Chinese typography, writing and content review, and Obsidian note cleanup.",
       "source": "./",
       "strict": false,
       "skills": [

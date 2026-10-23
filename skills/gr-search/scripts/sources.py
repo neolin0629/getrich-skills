@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""两个搜索源的 adapter，统一归一化成 Doc。
+"""三个搜索源的 adapter，统一归一化成 Doc。
 
 源：
 - doubao    POST /search_api/web_search（Custom 版：如意卡片、行业/站点/时间过滤、RankScore、正文）
 - parallel  parallel-cli 子进程，或 POST https://api.parallel.ai/v1/search
+- deepseek  POST https://api.deepseek.com/v1/tools/search（过滤写成 query 里的搜索语法）；
+            /v1/tools/fetch 作为 Parallel Extract 的抓取兜底
 
 只用豆包 Custom 版，不接 Global 版：Global 仅支持按量后付费、吃不到订阅套餐额度，
 而它相对 Custom 的独占项（全球站点覆盖、可控长摘要）由 Parallel 覆盖得更好
@@ -28,8 +30,10 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
+from urllib.parse import urlsplit
 from typing import Any
 
 import config as cfgmod
@@ -37,6 +41,8 @@ import config as cfgmod
 DOUBAO_TIMEOUT = 20
 PARALLEL_TIMEOUT = 40
 EXTRACT_TIMEOUT = 60
+DEEPSEEK_TIMEOUT = 20
+DEEPSEEK_FETCH_TIMEOUT = 30
 
 AUTHORITY_LABEL = {1: "非常权威", 2: "正常权威", 3: "一般权威", 4: "一般不权威"}
 
@@ -484,7 +490,7 @@ def redact(text: str, cfg: dict) -> str:
     if not text:
         return text
     variants: set[str] = set()
-    for secret, _ in (cfgmod.parallel_key(cfg), cfgmod.doubao_key(cfg)):
+    for secret, _ in (cfgmod.parallel_key(cfg), cfgmod.doubao_key(cfg), cfgmod.deepseek_key(cfg)):
         if secret:
             # header 校验可能输出 bytes 的 repr，其他客户端可能输出 JSON 转义。
             variants.update((secret, repr(secret)[1:-1],
@@ -936,3 +942,371 @@ def parallel_extract(
         tail = " 等" if len(failures) > 3 else ""
         warnings.append(f"{len(failures)} 个 URL 抓取失败: " + "; ".join(failures[:3]) + tail)
     return pages, None, warnings
+
+
+# ---------------------------------------------------------------- DeepSeek
+
+# query 的上限是 128 个 Unicode 字符，**包含**写进去的 site:/after: 等语法。
+DEEPSEEK_QUERY_MAX = 128
+# 语法再多也要给关键词留下的最少字符；放不下的站点过滤宁可丢弃并告警
+_DEEPSEEK_MIN_TERMS = 16
+_RELATIVE_DAYS = {"OneDay": 1, "OneWeek": 7, "OneMonth": 30, "OneYear": 365}
+# authority 取值 -1~4，越大越权威，豆包刻度相反（1 最权威）。官方说 ≥3 为极权威，
+# 但 2026-10-23 的 32 题实测里 ≥3 占 90%（289/320），照此映射几乎每条都标「非常权威」，
+# 标签失去区分度。只映射最高档 4（28%，与豆包「非常权威」的 34% 相近），其余不映射。
+_DEEPSEEK_VERY_AUTHORITATIVE = 4
+_DEEPSEEK_RETRYABLE = {408, 429, 500, 502, 503, 504}
+_DEEPSEEK_FETCH_WORKERS = 4  # Fetch 账号级 25 QPS，另有按目标域名的限流
+_DEEPSEEK_URL_MAX = 8192
+# Fetch 正文对标点做 Markdown 转义：实测 Python 文档一页 2187 个 `\`，白占预算还干扰选段。
+# 搜索摘要基本没有（320 条里 2 条），只在 Fetch 正文上还原。
+_MD_ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!:|<>~=\"'$%&,;@^?/])")
+
+
+def deepseek_available(cfg: dict) -> bool:
+    conf = cfg.get("deepseek") or {}
+    return bool(conf.get("enabled", True)) and bool(cfgmod.deepseek_key(cfg)[0])
+
+
+class DeepseekQueryError(ValueError):
+    """过滤条件无法如实写进 query。发一个放宽了条件的请求，不如不发。"""
+
+
+def _deepseek_time_operators(opts: dict, today: date) -> list[str]:
+    """把 --time-range / --after-date 写成 after:/before: 语法，取两者交集。"""
+    after: list[date] = []
+    before: date | None = None
+    if opts.get("after_date") and valid_date(opts["after_date"]):
+        after.append(date.fromisoformat(opts["after_date"]))
+    time_range = opts.get("time_range")
+    if time_range in _RELATIVE_DAYS:
+        after.append(today - timedelta(days=_RELATIVE_DAYS[time_range]))
+    elif time_range:
+        match = _TIME_RANGE_SPAN.fullmatch(time_range)
+        if match and valid_time_range(time_range):
+            after.append(date.fromisoformat(match.group(1)))
+            end = date.fromisoformat(match.group(2))
+            # 显式上限始终保留；索引可能含未来日期，不能为节省字符而放宽区间。
+            before = end
+    if before and after and max(after) > before:
+        # 豆包和 Parallel 各收一个条件、照常返回；DeepSeek 拿到交集为空的区间只会恒为空
+        raise DeepseekQueryError(f"时间条件矛盾：after:{max(after).isoformat()} 晚于 before:{before.isoformat()}，"
+                                 "已跳过 DeepSeek")
+    ops = [f"after:{max(after).isoformat()}"] if after else []
+    if before:
+        ops.append(f"before:{before.isoformat()}")
+    return ops
+
+
+def _cut_terms(terms: str, limit: int) -> str:
+    """在空白处截断关键词，不留半截语法或不成对的引号。"""
+    cut = terms[:limit]
+    if len(terms) > limit and " " in cut[limit // 2:]:
+        cut = cut[:cut.rfind(" ")]
+    tokens = cut.split()
+    # 截断处的残片：孤立的减号、没写完的 site:/after: 之类
+    while tokens and (tokens[-1] in ("-", "OR") or tokens[-1].endswith(":")):
+        tokens.pop()
+    cut = " ".join(tokens)
+    if cut.count('"') % 2:
+        index = cut.rfind('"')
+        cut = (cut[:index] + cut[index + 1:]).strip()
+    return cut
+
+
+def build_deepseek_query(terms: str, opts: dict, today: date | None = None) -> tuple[str, list[str]]:
+    """拼出发给 DeepSeek 的 query，返回 (query, 告警)。
+
+    DeepSeek 没有站点和时间过滤字段，只能把语法写进 query，而语法和关键词共用
+    128 字符。分配顺序：时间语法 → 限定站点 → 屏蔽站点 → 关键词（截断）。
+    条件无法如实表达时抛 DeepseekQueryError，由调用方跳过本源。
+    """
+    today = today or date.today()
+    warnings: list[str] = []
+    ops = _deepseek_time_operators(opts, today)
+    room = DEEPSEEK_QUERY_MAX - _DEEPSEEK_MIN_TERMS - 1
+
+    def fits(parts: list[str]) -> bool:
+        return len(" ".join(parts)) <= room
+
+    sites = list(opts.get("sites") or [])
+    kept_sites: list[str] = []
+    for site in sites:
+        clause = " OR ".join(f"site:{s}" for s in [*kept_sites, site])
+        if not fits([*ops, clause]):
+            break
+        kept_sites.append(site)
+    if sites and not kept_sites:
+        # 一个站点都放不下时发出去的是全网搜索，会把站外结果混进融合
+        raise DeepseekQueryError("--sites 放不进 DeepSeek 的 128 字符 query，已跳过 DeepSeek")
+    if kept_sites:
+        ops.append(" OR ".join(f"site:{s}" for s in kept_sites))
+    if len(kept_sites) < len(sites):
+        warnings.append(f"query 上限 {DEEPSEEK_QUERY_MAX} 字符，仅限定前 {len(kept_sites)} 个站点，"
+                        f"丢弃 {len(sites) - len(kept_sites)} 个")
+
+    blocks = list(opts.get("block_hosts") or [])
+    kept_blocks = 0
+    for host in blocks:
+        if not fits([*ops, f"-site:{host}"]):
+            break
+        ops.append(f"-site:{host}")
+        kept_blocks += 1
+    if kept_blocks < len(blocks):
+        raise DeepseekQueryError("--block-hosts 无法完整放进 DeepSeek 的 128 字符 query，"
+                                 "已跳过 DeepSeek，避免返回被排除的站点")
+
+    suffix = " ".join(ops)
+    limit = DEEPSEEK_QUERY_MAX - (len(suffix) + 1 if suffix else 0)
+    terms = (terms or "").strip()
+    if len(terms) > limit:
+        warnings.append(f"关键词超过可用的 {limit} 字符，已截断")
+        terms = _cut_terms(terms, limit)
+    return " ".join(part for part in (terms, suffix) if part), warnings
+
+
+def build_deepseek_payload(terms: str, ori_question: str, opts: dict, cfg: dict) -> tuple[dict, list[str]]:
+    """构造 /v1/tools/search 请求体。字段名 snake_case，上游忽略未知字段、不报错。"""
+    conf = cfg["deepseek"]
+    query, warnings = build_deepseek_query(terms, opts)
+    payload: dict[str, Any] = {
+        "query": query,
+        "count": max(1, min(int(opts.get("count") or conf["count"]), 50)),
+    }
+    question = (ori_question or "").strip()[:DEEPSEEK_QUERY_MAX]
+    # ori_question 用于理解搜索意图；与 query 相同时不发，免得缓存键多出一份等价请求
+    if question and question != query:
+        payload["ori_question"] = question
+    if conf.get("need_content"):
+        payload["need_content"] = True
+    # localization 需要传 IP 地址，不发：既无从得知用户真实位置，也不该外传
+    return payload, warnings
+
+
+def _deepseek_publish(value: Any) -> str | None:
+    """RFC 3339 的 UTC 时间转成本地时区，与豆包（+08:00）和落盘时间戳一致，避免日期差一天。"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    try:
+        # Python 3.10 的 fromisoformat 不认 Z 后缀
+        stamp = datetime.fromisoformat(raw[:-1] + "+00:00" if raw.endswith(("Z", "z")) else raw)
+    except ValueError:
+        return raw
+    if stamp.tzinfo is None:
+        return stamp.isoformat(timespec="seconds")
+    return stamp.astimezone().isoformat(timespec="seconds")
+
+
+def _map_deepseek(body: dict) -> list[Doc]:
+    docs: list[Doc] = []
+    items = body.get("results") if isinstance(body, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        # need_content=false 时 content 恒为空串，于是自然退回 summary（官方推荐给模型读的长摘要）；
+        # snippet 只有 100~200 字，仅作兜底
+        text = _text(item.get("content")) or _text(item.get("summary")) or _text(item.get("snippet"))
+        authority = item.get("authority")
+        docs.append(
+            Doc(
+                url=_text(item.get("url")),
+                title=_text(item.get("title")),
+                body=clean_text(text),
+                site=_text(item.get("site_name")),
+                source="deepseek",
+                rank=len(docs) + 1,
+                publish=_deepseek_publish(item.get("date")),
+                authority=1 if type(authority) is int and authority >= _DEEPSEEK_VERY_AUTHORITATIVE else None,
+                extra={"rerank_score": item.get("rerank_score"), "deepseek_authority": authority},
+            )
+        )
+    return docs
+
+
+def _deepseek_http_error(exc: urllib.error.HTTPError, cfg: dict) -> str:
+    """错误体兼容 OpenAI：{"error": {"message", "type", "code"}}。"""
+    try:
+        raw = exc.read().decode("utf-8", "replace")
+    except Exception:  # 读错误体本身也可能失败（连接已断），不能因此丢掉状态码
+        raw = ""
+    try:
+        detail = (json.loads(raw).get("error") or {}).get("message") or raw
+    except (ValueError, AttributeError):
+        detail = raw
+    hint = {401: "（API Key 缺失或无效，运行 config doctor）", 402: "（余额不足，充值后再试）",
+            429: "（超过 QPS 限制）"}.get(exc.code, "")
+    return f"HTTP {exc.code} {redact(str(detail), cfg)[:200]}{hint}"
+
+
+def _transient(exc: BaseException) -> bool:
+    """连接被重置、拒绝之类可能自愈的网络错误。DNS 失败、证书错误重试也没用。
+
+    读超时不算：POST 可能已在服务端成功，重试会多计费一次。
+    """
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, (ConnectionResetError, ConnectionRefusedError, ConnectionAbortedError))
+
+
+def _deepseek_post(cfg: dict, path: str, payload: dict, timeout: float, retry: bool = True) -> dict:
+    """POST，默认带一次退避重试。官方建议 408、429、5xx 等待后重试，其他 4xx 不重试。"""
+    api_key, _ = cfgmod.deepseek_key(cfg)
+    url = f"{cfgmod.DEEPSEEK_BASE}{path}"
+    for attempt in range(2 if retry else 1):
+        last = attempt == (1 if retry else 0)
+        try:
+            return _post_json(url, payload, api_key, timeout)
+        except urllib.error.HTTPError as exc:
+            if exc.code in _DEEPSEEK_RETRYABLE and not last:
+                time.sleep(1.5 if exc.code == 429 else 0.8)
+                continue
+            raise
+        except (urllib.error.URLError, OSError) as exc:
+            if _transient(exc) and not last:
+                time.sleep(0.8)
+                continue
+            raise
+    raise RuntimeError("unreachable")
+
+
+def deepseek_search(cfg: dict, terms: str, ori_question: str, opts: dict,
+                    dry_run: bool = False) -> SourceResult:
+    """调用 DeepSeek Search。异常一律收敛成 SourceResult.error，不向上抛。"""
+    name = "deepseek"
+    try:
+        payload, warnings = build_deepseek_payload(terms, ori_question, opts, cfg)
+    except DeepseekQueryError as exc:
+        return SourceResult(name, error=str(exc))
+    request_info = {"url": f"{cfgmod.DEEPSEEK_BASE}/v1/tools/search", "payload": payload}
+    if dry_run:
+        return SourceResult(source=name, request=request_info, warnings=warnings)
+
+    if not cfg["deepseek"].get("enabled", True):
+        return SourceResult(name, error="已在配置中禁用（deepseek.enabled=false）",
+                            request=request_info, warnings=warnings)
+    if not cfgmod.deepseek_key(cfg)[0]:
+        return SourceResult(name, error="缺少 DeepSeek API Key（运行 config doctor 查看）",
+                            request=request_info, warnings=warnings)
+
+    key = cfgmod.cache_key(name, payload)
+    if not opts.get("no_cache"):
+        hit = cfgmod.cache_get(cfg, key, ttl=opts.get("cache_ttl"))
+        if hit is not None:
+            return SourceResult(name, _map_deepseek(hit), cached=True, raw=hit,
+                                request=request_info, warnings=warnings)
+
+    started = time.monotonic()
+    try:
+        body = _deepseek_post(cfg, "/v1/tools/search", payload, DEEPSEEK_TIMEOUT)
+    except urllib.error.HTTPError as exc:
+        return SourceResult(name, error=_deepseek_http_error(exc, cfg), elapsed=time.monotonic() - started,
+                            request=request_info, warnings=warnings)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        return SourceResult(name, error=redact(f"{type(exc).__name__}: {exc}", cfg),
+                            elapsed=time.monotonic() - started, request=request_info, warnings=warnings)
+    elapsed = time.monotonic() - started
+    if not isinstance(body, dict) or not isinstance(body.get("results"), list):
+        return SourceResult(name, error="响应缺少 results 数组", elapsed=elapsed,
+                            request=request_info, warnings=warnings)
+
+    if not opts.get("no_cache"):
+        cfgmod.cache_put(cfg, key, body)
+    return SourceResult(name, _map_deepseek(body), elapsed=elapsed, raw=body,
+                        request=request_info, warnings=warnings)
+
+
+def _deepseek_fetch_url_error(url: str) -> str | None:
+    """本地先挡掉上游必然拒绝的 URL，省一次往返。"""
+    if len(url) > _DEEPSEEK_URL_MAX:
+        return f"URL 超过 {_DEEPSEEK_URL_MAX} 字符"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "URL 不合法"
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return "仅支持带 host 的 HTTP/HTTPS URL"
+    if parts.username or parts.password:
+        return "URL 不能携带用户名或密码"
+    return None
+
+
+def _deepseek_fetch_one(cfg: dict, url: str, deadline: float | None = None) -> tuple[dict | None, str | None]:
+    invalid = _deepseek_fetch_url_error(url)
+    if invalid:
+        return None, invalid
+    timeout: float = DEEPSEEK_FETCH_TIMEOUT
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining < 3:
+            return None, "补抓总时限已到，未尝试"
+        timeout = min(timeout, remaining)
+    try:
+        # 兜底路径不重试：它排在 Parallel Extract 之后，整条命令要留在 agent 的命令超时之内
+        body = _deepseek_post(cfg, "/v1/tools/fetch", {"url": url}, timeout, retry=False)
+    except urllib.error.HTTPError as exc:
+        reason = {403: "被安全策略拒绝", 404: "无可用正文"}.get(exc.code)
+        return None, f"HTTP {exc.code} {reason}" if reason else _deepseek_http_error(exc, cfg)
+    except Exception as exc:  # IncompleteRead 等任何意外都只算这一个 URL 失败
+        return None, redact(f"{type(exc).__name__}: {exc}", cfg)
+    content = clean_text(_unescape_markdown(_text(body.get("content")))) if isinstance(body, dict) else ""
+    if not content.strip():
+        return None, "无可用正文"
+    return {"url": url, "title": _text(body.get("title")), "publish": None,
+            "content": content, "via": "deepseek"}, None
+
+
+def _unescape_markdown(text: str) -> str:
+    """去掉标点前的转义反斜杠；代码块和缩进代码原样保留（那里的反斜杠是内容本身）。"""
+    out: list[str] = []
+    prose: list[str] = []
+    # 等长反引号才关闭代码跨度；跨度可以含较短反引号，也可以跨行。
+    code_span = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
+
+    def flush_prose() -> None:
+        if not prose:
+            return
+        block = "\n".join(prose)
+        parts: list[str] = []
+        start = 0
+        for match in code_span.finditer(block):
+            parts.append(_MD_ESCAPE.sub(r"\1", block[start:match.start()]))
+            parts.append(match.group())
+            start = match.end()
+        parts.append(_MD_ESCAPE.sub(r"\1", block[start:]))
+        out.append("".join(parts))
+        prose.clear()
+
+    fence = ""
+    for line in text.split("\n"):
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            out.append(line)
+            if marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence):
+                fence = ""
+            continue
+        if marker:
+            flush_prose()
+            fence = marker.group(1)
+            out.append(line)
+            continue
+        if line.startswith(("    ", "\t")):
+            flush_prose()
+            out.append(line)
+            continue
+        prose.append(line)
+    flush_prose()
+    return "\n".join(out)
+
+
+def deepseek_fetch(cfg: dict, urls: list[str], deadline: float | None = None) -> tuple[list[dict], list[str]]:
+    """逐个 URL 调 /v1/tools/fetch（单次只收一个 URL），返回 (按输入顺序的页面, 失败说明)。
+
+    deadline 是 time.monotonic() 的截止时刻：到点后未开始的 URL 记为未尝试，进行中的请求超时也被压到截止前。
+    """
+    if not urls:
+        return [], []
+    with ThreadPoolExecutor(max_workers=min(_DEEPSEEK_FETCH_WORKERS, len(urls))) as pool:
+        outcomes = list(pool.map(lambda u: _deepseek_fetch_one(cfg, u, deadline), urls))
+    pages = [page for page, _ in outcomes if page]
+    failures = [f"{url}: {error}" for url, (page, error) in zip(urls, outcomes) if error]
+    return pages, failures

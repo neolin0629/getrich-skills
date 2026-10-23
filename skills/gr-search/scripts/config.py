@@ -42,6 +42,11 @@ DOUBAO_ENV = "DOUBAO_SEARCH_API_KEY"
 # 的 env_var_set 字段实测校验密钥是否真的被读到。
 PARALLEL_ENV_DEFAULT = "PARALLEL_API_KEY"
 
+# DeepSeek 网页搜索与抓取（见 references/deepseek-api.md）。
+# 请求体 snake_case；上游**忽略未知字段**，写错字段名和豆包一样不报错。
+DEEPSEEK_BASE = "https://api.deepseek.com"
+DEEPSEEK_ENV = "DEEPSEEK_API_KEY"
+
 DEFAULTS: dict[str, Any] = {
     "doubao": {
         "api_key": "",
@@ -71,9 +76,20 @@ DEFAULTS: dict[str, Any] = {
         # 它只影响上游的归因统计，不影响检索结果。
         "client_model": "claude-opus-5",
     },
+    "deepseek": {
+        "enabled": True,
+        "api_key": "",
+        "count": 10,
+        # true 时上游返回整页正文 content。默认只用 summary（实测中位约 700 字）：
+        # 合并时取较长正文作代表，开了它 DeepSeek 的整页正文会挤掉另外两源的摘要。
+        "need_content": False,
+        # Parallel Extract 没抓到正文的 URL 改用 DeepSeek Fetch 补抓
+        "fetch_fallback": True,
+    },
     "fusion": {
         "weight_doubao": 1.0,
         "weight_parallel": 1.0,
+        "weight_deepseek": 1.0,
         "rrf_k": 60,
         "dedup_jaccard": 0.9,
     },
@@ -110,10 +126,12 @@ _INT_FIELDS = (
     ("doubao", "auth_info_level", 0),
     ("parallel", "max_results", 1),
     ("parallel", "excerpt_max_chars_total", 1),
+    ("deepseek", "count", 1),
 )
 _FLOAT_FIELDS = (
     ("fusion", "weight_doubao", 0.0, None),
     ("fusion", "weight_parallel", 0.0, None),
+    ("fusion", "weight_deepseek", 0.0, None),
     ("fusion", "rrf_k", 1.0, None),       # RRF 的分母是 k + 名次，k ≤ 0 会除零
     ("fusion", "dedup_jaccard", 0.0, 1.0),  # Jaccard 相似度天然落在 [0, 1]
 )
@@ -139,6 +157,9 @@ _BOOL_FIELDS = (
     ("doubao", "need_url"),
     ("doubao", "need_content"),
     ("doubao", "query_rewrite"),
+    ("deepseek", "enabled"),
+    ("deepseek", "need_content"),
+    ("deepseek", "fetch_fallback"),
 )
 _TOP_BOOL_FIELDS = ("card_shortcircuit",)
 
@@ -411,6 +432,21 @@ def parallel_key(cfg: dict[str, Any]) -> tuple[str, str]:
     return "", "none"
 
 
+def deepseek_key(cfg: dict[str, Any]) -> tuple[str, str]:
+    """返回 (密钥, 来源)，取值 env / config / none。"""
+    env_value = os.environ.get(DEEPSEEK_ENV, "").strip()
+    if env_value:
+        return env_value, "env"
+    stored = str((cfg.get("deepseek") or {}).get("api_key") or "").strip()
+    if stored:
+        return stored, "config"
+    return "", "none"
+
+
+KEY_TARGETS = {"doubao": "豆包搜索 API Key", "parallel": "Parallel API Key",
+               "deepseek": "DeepSeek API Key"}
+
+
 def mask(secret: str) -> str:
     """密钥脱敏，只留首尾各 4 位，短密钥整体打码。"""
     if not secret:
@@ -437,8 +473,8 @@ def fingerprint(secret: str) -> str:
 
 def prompt_and_store_key(target: str) -> int:
     """交互写入密钥。必须由用户本人在终端执行，agent 不得代劳。"""
-    if target not in ("doubao", "parallel"):
-        print(f"未知的密钥目标：{target}（可选 doubao / parallel）", file=sys.stderr)
+    if target not in KEY_TARGETS:
+        print(f"未知的密钥目标：{target}（可选 {' / '.join(KEY_TARGETS)}）", file=sys.stderr)
         return 2
     if not sys.stdin.isatty():
         print(
@@ -449,7 +485,7 @@ def prompt_and_store_key(target: str) -> int:
         )
         return 2
 
-    label = "豆包搜索 API Key" if target == "doubao" else "Parallel API Key"
+    label = KEY_TARGETS[target]
     secret = getpass.getpass(f"请粘贴{label}（输入不回显，回车确认）: ").strip()
     if not secret:
         print("未输入内容，已取消。", file=sys.stderr)

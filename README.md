@@ -31,7 +31,7 @@ npx skills remove -g --skill gr-search
 
 | Skill | 功能 |
 | --- | --- |
-| `gr-search` | 同时调用豆包搜索和 Parallel，去重融合后按字符预算选取相关段落，支持图片搜索与正文抓取 |
+| `gr-search` | 同时调用豆包搜索和 Parallel（可显式加入 DeepSeek），去重融合后按字符预算选取相关段落，支持图片搜索与正文抓取 |
 | `gr-chinese-typography-rules` | 检查或统一中文排版，覆盖中英文空格、标点、引号、数字、日期和金融表达，附机械自检脚本 |
 | `gr-content-ai-avoid` | 保留事实与作者风格，按 6 层、39 条规则减少套话，提供脚本候选与人工复核 |
 | `gr-content-review` | 按承诺、证据、立场、读者四问评审内容，给最多三个优先项和最小修改，不改写全文 |
@@ -53,7 +53,7 @@ npx skills remove -g --skill gr-search
 
 ### gr-search：兼顾信源覆盖和上下文预算
 
-一次调用并行检索豆包和 Parallel：豆包补中文站点、结构化直答和行业过滤，Parallel 补英文与长尾信源。两路结果等权融合，按问题选取相关正文段落，避免大段搜索结果占满上下文。全量结果保存在本地 JSON 中，追问时可直接读取未展开的内容。跨 URL 只合并标题与正文完全一致的结果，相似页面之间的版本、条件和措辞差异都会保留，便于核对。
+一次调用并行检索豆包和 Parallel：豆包补中文站点、结构化直答和行业过滤，Parallel 补英文与长尾信源。DeepSeek 可按次显式加入或替换组合，并兜底网页正文抓取。各路结果等权融合，按问题选取相关正文段落，避免大段搜索结果占满上下文。全量结果保存在本地 JSON 中，追问时可直接读取未展开的内容。跨 URL 只合并标题与正文完全一致的结果，相似页面之间的版本、条件和措辞差异都会保留，便于核对。
 
 ### gr-content-review：只评内容，修改留给作者
 
@@ -69,7 +69,7 @@ npx skills remove -g --skill gr-search
 
 ## gr-search 配置
 
-`gr-search` 只用 Python 标准库，无需 pip 依赖。使用前需要配置两个搜索源的凭据，只配置其中一个时可以用 `--source doubao` 或 `--source parallel` 单源运行。
+`gr-search` 只用 Python 标准库，无需 pip 依赖。使用前需要配置搜索源的凭据，只配置其中一个时可以用 `--source doubao` 或 `--source parallel` 单源运行。DeepSeek 是可选源，默认不参与搜索。
 
 下面的命令假设 Skill 已全局安装；如果直接在克隆的仓库里运行，把 `GR` 改成 `skills/gr-search`。
 
@@ -88,7 +88,18 @@ python3 "$GR/scripts/gr_search.py" config set-key doubao
 - 安装 CLI：`uv tool install "parallel-web-tools[cli]"`。未安装时会自动改用 HTTP 直连。
 - 登录：已安装 Parallel 插件的 Claude Code 可以运行 `/parallel-cli-setup` 走 OAuth 登录；也可以在 [Parallel 控制台](https://platform.parallel.ai/home)获取 API Key，再执行 `python3 "$GR/scripts/gr_search.py" config set-key parallel`。换机器时推荐后者，免去每台机器重新登录。
 
-配置完成后检查两个源是否可用：
+**DeepSeek**（可选，第三个信源和网页正文抓取兜底）：在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys)创建 API Key，然后执行：
+
+```bash
+python3 "$GR/scripts/gr_search.py" config set-key deepseek
+```
+
+搜索默认只用豆包 + Parallel；`--source all` 加入 DeepSeek，`--source doubao,deepseek` 按次替换组合。
+32 题盲评里固定预算下三源不优于两源，所以 DeepSeek 不进默认。
+抓取默认由 Parallel 主抓、DeepSeek 补抓；`fetch URL --source deepseek` 可直接使用 DeepSeek，
+`--source parallel` 则只用 Parallel。DeepSeek 在实测技术文档中会丢失部分链接和代码示例，暂不替换默认抓取通路。
+
+配置完成后检查各个源是否可用：
 
 ```bash
 python3 "$GR/scripts/gr_search.py" config doctor

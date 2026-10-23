@@ -51,6 +51,44 @@ def rank(docs, cfg, **kw):
                     'question': {'id': 'X1', 'question': 'weather', 'q': 'weather', 'objective': 'weather', 'pq': []},
                     'budgets': [8000]})
 
+    def test_source_arm_filters_raw_bodies_stats_and_rejects_missing_source(self):
+        """来源臂只映射点名的源；点名的源不在 raw 里时必须失败，不能当成该臂表现。"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'config.py').write_text("DEFAULTS={'fusion': {'dedup_jaccard': 1.0}}\n")
+            (root / 'sources.py').write_text(
+                "def _map_custom(body): return [body], []\n"
+                "def _map_parallel(body): raise AssertionError('parallel must be filtered out')\n"
+                "def _map_deepseek(body): return [body]\n")
+            (root / 'fusion.py').write_text('''def is_strong_fresh_query(q, allow_implicit=True): return False
+def is_fresh_query(q, allow_implicit=True): return False
+def time_range_is_strong_fresh(value): return False
+def time_range_is_fresh(value): return False
+def merge(docs, threshold): return docs
+def rank(docs, cfg, **kw): return docs
+''')
+            (root / 'render.py').write_text(
+                "def render(items, stats, errors, **kw): return '|'.join(items + stats + errors)\n")
+            raw = {'timestamp': '2026-10-23T00:00:00', 'diagnostics': {},
+                   'raw': {'doubao': 'D', 'parallel': 'P', 'deepseek': 'S'},
+                   'stats': ['doubao 1', 'parallel 1', 'deepseek 1'],
+                   'errors': ['parallel 告警: x', '结果落盘失败: y']}
+            question = {'id': 'X1', 'question': 'q', 'q': 'q', 'objective': 'q', 'pq': []}
+            out = benchmark.worker(root, 'replay', {'raw': raw, 'question': question, 'budgets': [8000],
+                                                    'sources': ['doubao', 'deepseek']})
+            evidence = out['outputs']['8000']['evidence']
+            self.assertEqual(evidence, 'D|S|doubao 1|deepseek 1|结果落盘失败: y')
+            raw['raw'].pop('deepseek')
+            with self.assertRaises(RuntimeError):
+                benchmark.worker(root, 'replay', {'raw': raw, 'question': question, 'budgets': [8000],
+                                                  'sources': ['doubao', 'deepseek']})
+
+    def test_source_list_parsing(self):
+        self.assertEqual(benchmark.source_list('deepseek,doubao'), ['doubao', 'deepseek'])
+        self.assertIsNone(benchmark.source_list(None))
+        with self.assertRaises(benchmark.argparse.ArgumentTypeError):
+            benchmark.source_list('doubao,bing')
+
     def test_noise_metrics_include_overlaps_once_and_weight_visible_budget(self):
         rows = [dict(id='T1-1', visible_chars=100, relevant=True, stale=False, navigation=False),
                 dict(id='T1-2', visible_chars=300, relevant=False, stale=True, navigation=True),
