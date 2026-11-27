@@ -4,7 +4,7 @@
 
 ## 本地 Agent Gateway
 
-仓库还提供一个独立安装的 macOS 命令行工具。你在 AGY 提需求，Astra 审核设计，AGY 汇总并展示定稿。你在本地终端批准后，Sol 开发，另一个 Astra 会话复审代码。后续修改可以续接同一批次，用 `watch` 在另一个终端查看进度。[安装与使用](gr-agent-gateway/README.md) · [AGY 工作流](gr-agent-gateway/AGY.md) · [真机验收记录](gr-agent-gateway/scripts/PROBES.md)
+仓库还提供一个独立安装的 macOS 命令行工具。你在 AGY 提需求，Astra 审核设计，AGY 汇总并展示定稿。你在本地终端批准后，Sol 开发，另一个 Astra 会话复审代码。后续修改可以续接同一批次，用 `watch` 在另一个终端查看进度。[安装与使用](skills/gr-agent-gateway/README.md) · [AGY 工作流](skills/gr-agent-gateway/AGY.md) · [真机验收记录](skills/gr-agent-gateway/scripts/PROBES.md)
 
 ## 安装 Skill
 
@@ -124,9 +124,9 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 .
 ├── .claude-plugin/
 │   └── marketplace.json      # Skill 清单
-├── gr-agent-gateway/         # 本地 MCP 服务、终端命令和独立测试
 ├── docs/agent-gateway-plan.md # Gateway 原始设计与验收计划
-├── skills/                   # 分发给 Agent 的 Skill
+├── skills/                   # 分发给 Agent 的 Skill 与工具
+│   ├── gr-agent-gateway/     # 本地 MCP 服务、终端命令和独立测试
 │   ├── gr-chinese-typography-rules/
 │   ├── gr-content-ai-avoid/
 │   ├── gr-content-review/
@@ -145,7 +145,7 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 
 各 Skill 的测试维护在根目录 `tests/` 下，与分发给 Agent 的 `skills/` 解耦。使用 `npx skills add` 安装时只会打包对应的 `skills/<skill-name>` 目录，测试代码不会进入用户的 Agent 目录。
 
-Gateway 的测试随子项目分发，在仓库根目录执行 `uv run --directory gr-agent-gateway --locked pytest -q`。
+Gateway 的测试随子项目分发，在仓库根目录执行 `uv run --directory skills/gr-agent-gateway --locked pytest -q`。
 
 在仓库根目录运行 Skill 测试（无需安装项目依赖，由 `uv` 临时拉取 pytest）：
 

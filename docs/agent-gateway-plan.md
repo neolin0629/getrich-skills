@@ -1,6 +1,6 @@
 # 本地 Agent Gateway 开发与测试计划
 
-本文保留实施前的架构取舍、测试用例及验收目标。项目已作为 `gr-agent-gateway/` 子项目交付。部署时使用[当前安装说明](../gr-agent-gateway/README.md)，实测环境、命令和结果见[真机验收记录](../gr-agent-gateway/scripts/PROBES.md)。
+本文保留实施前的架构取舍、测试用例及验收目标。项目已作为 `skills/gr-agent-gateway/` 子项目交付。部署时使用[当前安装说明](../skills/gr-agent-gateway/README.md)，实测环境、命令和结果见[真机验收记录](../skills/gr-agent-gateway/scripts/PROBES.md)。
 
 ## 实施结果与原计划的差异
 
@@ -175,4 +175,4 @@ Git 夹具可以在临时目录。另在子角色所有可写根以外创建私�
 | E5 审查与接手 | 使用 T14 脏仓库样例跑完整修复；开发结束并停稳后占用批次，人工恢复 Codex 并在夹具中修改一处，再结束接手和复审。 | 索引、HEAD、前后 tree、人工增量、Sol 增量、阻止误派发记录及最终验证结果可分别核查；原有无关改动保留。 |
 | E6 可选 Carbon | 在支持的账号上启动独立只读复核，重启并按原生 ID 续接，检查实际授予的工具。 | 在私有目录不可读时仍能从 stdin 获得定稿，记录模型、强度、两个回合的会话 ID 和隔离探针。账号不可用或权限边界未通过时，将该角色列为未验证或受阻。 |
 
-当前版本的离线用例可在子项目内用 `uv run --locked pytest -q` 复跑。真实模型链路、工具隔离、Esc 和长任务等待已分别记录测试条件与观测结果。部署到其他机器时，仍需验证该机器上的授权边界。[真机验收记录](../gr-agent-gateway/scripts/PROBES.md)
+当前版本的离线用例可在子项目内用 `uv run --locked pytest -q` 复跑。真实模型链路、工具隔离、Esc 和长任务等待已分别记录测试条件与观测结果。部署到其他机器时，仍需验证该机器上的授权边界。[真机验收记录](../skills/gr-agent-gateway/scripts/PROBES.md)

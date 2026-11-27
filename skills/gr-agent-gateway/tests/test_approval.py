@@ -234,3 +234,33 @@ def test_upgrade_revokes_approval_without_local_provenance(fixture):
         assert store.material_delta(batch, 1, 0)[0]["body"] == "范围"
     finally:
         store.db.close()
+
+
+def test_readonly_commands_before_store_initialization(fixture):
+    cfg, _ = fixture
+    config = Config.load(cfg)
+    db_path = config.state / "gateway.sqlite3"
+    assert not db_path.exists()
+
+    listing = cli(cfg, "list-batches", "--project", "demo")
+    assert listing.returncode == 0
+    assert json.loads(listing.stdout) == {"batches": [], "next_offset": None}
+
+    bad_project = cli(cfg, "list-batches", "--project", "unknown")
+    assert bad_project.returncode == 1 and "无效" in bad_project.stderr
+
+    for args in (("watch", "missing", "--once"), ("show-spec", "missing"), ("diff", "missing")):
+        res = cli(cfg, *args)
+        assert res.returncode == 1
+        assert "状态库尚未初始化" in res.stderr
+        assert "unable to open database file" not in res.stderr
+        assert "Traceback" not in res.stderr
+
+    reader = Store(config, readonly=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            reader.open("demo", "readonly-write")
+    finally:
+        reader.db.close()
+    assert not db_path.exists()
+

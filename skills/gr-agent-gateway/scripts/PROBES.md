@@ -1,6 +1,6 @@
 # 真机验收记录
 
-以下记录使用 macOS、Codex CLI 0.172.0 和 AGY CLI 1.5.18。所有项目、测试工具注册与配置均使用一次性夹具。执行目录为 `gr-agent-gateway`。
+以下记录使用 macOS、Codex CLI 0.172.0 和 AGY CLI 1.5.18。所有项目、测试工具注册与配置均使用一次性夹具。执行目录为 `skills/gr-agent-gateway`。
 
 ## Codex 工具隔离
 

@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import time
 import uuid
@@ -48,6 +49,17 @@ class Store:
     def __init__(self, config, readonly=False):
         self.config = config
         self.path = config.state / "gateway.sqlite3"
+        self.initialized = not readonly or os.path.lexists(self.path)
+        if not self.initialized:
+            self.db = sqlite3.connect(":memory:", isolation_level=None)
+            self.db.row_factory = sqlite3.Row
+            try:
+                self.db.executescript(SCHEMA)
+                self.db.execute("PRAGMA query_only=ON")
+            except BaseException:
+                self.db.close()
+                raise
+            return
         target = self.path.as_uri() + "?mode=ro" if readonly else self.path
         self.db = sqlite3.connect(target, uri=readonly, isolation_level=None)
         self.db.row_factory = sqlite3.Row
@@ -106,6 +118,8 @@ class Store:
         return dict(row) if row is not None else None
 
     def batch(self, batch):
+        if not self.initialized:
+            raise GatewayError("状态库尚未初始化，请先在 AGY 中创建批次")
         result = self.one("SELECT * FROM batches WHERE id=?", (batch,))
         if result is None:
             raise GatewayError("批次不存在")
@@ -307,6 +321,8 @@ class Store:
         return self.one("SELECT * FROM sessions WHERE batch=? AND role=? AND active=1", (batch, role))
 
     def run(self, run):
+        if not self.initialized:
+            raise GatewayError("状态库尚未初始化，暂无运行记录")
         row = self.one("SELECT * FROM runs WHERE id=?", (run,))
         if row is None:
             raise GatewayError("运行不存在")

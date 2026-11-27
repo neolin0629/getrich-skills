@@ -17,7 +17,7 @@ Gateway 注册在 AGY 主端，子角色使用已登录的 Codex CLI。每个批
 需要 macOS、Git、Python 3.12+、uv，以及已登录的 Codex CLI 与 AGY CLI。从克隆后的仓库根目录开始执行。
 
 ```sh
-cd gr-agent-gateway
+cd skills/gr-agent-gateway
 uv sync --locked
 install -d -m 700 "$HOME/Library/Application Support/gr-agent-gateway"
 cp -n config.example.toml "$HOME/Library/Application Support/gr-agent-gateway/config.toml"

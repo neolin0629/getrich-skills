@@ -27,7 +27,7 @@ def git(root, *args):
 @pytest.fixture
 def fixture(tmp_path):
     # 状态放在项目外的独立目录。离线假 CLI 不模拟实际 OS 沙盒。
-    base = os.environ.get("GR_GATEWAY_TEST_PARENT", Path(__file__).resolve().parents[2])
+    base = os.environ.get("GR_GATEWAY_TEST_PARENT", Path(__file__).resolve().parents[3])
     with tempfile.TemporaryDirectory(prefix=".test-state-", dir=base) as home:
         home = Path(home)
         repo = tmp_path / "my.repo"
