@@ -2,7 +2,11 @@
 
 一套面向联网搜索、中文内容创作和 Obsidian 文档处理的 AI Skill 集合，适用于 Claude Code、Codex 等支持 Skill 的 Agent。
 
-## 安装
+## 本地 Agent Gateway
+
+仓库还提供一个独立安装的 macOS 命令行工具。你在 AGY 提需求，Astra 审核设计，AGY 汇总并展示定稿。你在本地终端批准后，Sol 开发，另一个 Astra 会话复审代码。后续修改可以续接同一批次，用 `watch` 在另一个终端查看进度。[安装与使用](gr-agent-gateway/README.md) · [AGY 工作流](gr-agent-gateway/AGY.md) · [真机验收记录](gr-agent-gateway/scripts/PROBES.md)
+
+## 安装 Skill
 
 将全部 Skill 全局安装到 Claude Code 和 Codex：
 
@@ -120,6 +124,8 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 .
 ├── .claude-plugin/
 │   └── marketplace.json      # Skill 清单
+├── gr-agent-gateway/         # 本地 MCP 服务、终端命令和独立测试
+├── docs/agent-gateway-plan.md # Gateway 原始设计与验收计划
 ├── skills/                   # 分发给 Agent 的 Skill
 │   ├── gr-chinese-typography-rules/
 │   ├── gr-content-ai-avoid/
@@ -137,9 +143,11 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 
 ## 开发与测试
 
-测试统一维护在根目录 `tests/` 下，与分发给 Agent 的 `skills/` 解耦。使用 `npx skills add` 安装时只会打包对应的 `skills/<skill-name>` 目录，测试代码不会进入用户的 Agent 目录。
+各 Skill 的测试维护在根目录 `tests/` 下，与分发给 Agent 的 `skills/` 解耦。使用 `npx skills add` 安装时只会打包对应的 `skills/<skill-name>` 目录，测试代码不会进入用户的 Agent 目录。
 
-在仓库根目录运行测试（无需安装项目依赖，由 `uv` 临时拉取 pytest）：
+Gateway 的测试随子项目分发，在仓库根目录执行 `uv run --directory gr-agent-gateway --locked pytest -q`。
+
+在仓库根目录运行 Skill 测试（无需安装项目依赖，由 `uv` 临时拉取 pytest）：
 
 ```bash
 uv run --python "$(which python3)" --with pytest --with click pytest tests/ -q

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gr-agent-gateway"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["anyio>=4,<5", "mcp>=1.30,<2"]
+
+[project.scripts]
+agent-gateway = "gr_agent_gateway.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gr_agent_gateway"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

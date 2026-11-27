@@ -1,0 +1,28 @@
+# 复制到经过验证的本地私有目录，再填写项目路径。
+# state_dir 默认与本示例 README 中的配置目录相同。
+# 在 AGY 条目配置 timeoutSeconds = 1260 后，可将长任务软窗口设为 1200。
+soft_wait_seconds = 20
+detached_grace_seconds = 45
+approval_mode = "local"
+local_boundary_verified = false
+
+[projects]
+demo = "/absolute/path/to/git-worktree"
+
+[roles.design_reviewer]
+model = "gpt-6.2-astra"
+effort = "high"
+
+[roles.implementer]
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[roles.code_reviewer]
+model = "gpt-6.2-astra"
+effort = "high"
+
+# AGY 1.5.18 会加载已禁用调用的第三方 MCP 服务。本版强制暂停 Carbon。
+[roles.independent_reviewer]
+model = "gemini-4-carbon-high"
+effort = "inherit"
+enabled = false
