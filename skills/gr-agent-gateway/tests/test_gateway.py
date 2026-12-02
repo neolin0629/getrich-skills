@@ -232,9 +232,9 @@ def test_t08_t12_t15_carbon_and_nested_tools(fixture, monkeypatch):
         async with Client(cfg) as client:
             batch = await client.batch()
             await client.save(batch)
-            result = await client.finish(await client.start(batch, "复核", 1, "independent_reviewer"))
-            assert result["status"] == "failed" and result["session"] is None
-            assert "Carbon" in result["reason"] or "AGY" in result["reason"]
+            with pytest.raises(GatewayError, match="allow_agy_subagent"):
+                await client.start(batch, "复核", 1, "independent_reviewer")
+            assert (await client.call("get_batch", batch_id=batch))["latest"] is None
 
     asyncio.run(scenario())
 

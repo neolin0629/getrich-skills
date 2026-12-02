@@ -6,7 +6,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .config import EFFORTS, GatewayError, atomic_private_file, canonical, digest, within
+from .config import EFFORTS, GatewayError, atomic_private_file, canonical, digest, role_preferences, within
+from .history import parse_allowed_paths
 
 REPORT_KEYS = {"design_review", "code_review", "test_results", "run_report"}
 MATERIAL_LIMIT = 256_000
@@ -148,7 +149,8 @@ class Store:
                 """INSERT OR IGNORE INTO batches(id,project,root,name,roles,conversation)
                    VALUES(?,?,?,?,?,?)""",
                 (uuid.uuid4().hex, project, self.config.projects[project], name.strip(),
-                 canonical(self.config.roles), conversation),
+                 canonical({name: role_preferences(role) for name, role in self.config.roles.items()}),
+                 conversation),
             )
             return self.one("SELECT * FROM batches WHERE project=? AND name=?", (project, name.strip()))
 
@@ -158,6 +160,12 @@ class Store:
                (SELECT key,MAX(version) AS v FROM materials WHERE batch=? AND version<=?
                 GROUP BY key) latest ON m.key=latest.key AND m.version=latest.v
                WHERE m.batch=? ORDER BY m.version""", (batch, version, batch))]
+
+    def latest_material(self, batch, version, key):
+        for row in self._latest(batch, version):
+            if row["key"] == key:
+                return None if row["deleted"] else self._body(row)
+        return None
 
     def approval_packet(self, batch, version, *, bodies=False):
         rows = [row for row in self._latest(batch, version) if row["key"] not in REPORT_KEYS]
@@ -180,7 +188,7 @@ class Store:
     def _body(self, entry):
         if entry["deleted"]:
             return ""
-        body = (self.config.state / "materials" / entry["digest"]).read_text()
+        body = (self.config.state / "materials" / entry["digest"]).read_bytes().decode()
         if digest([entry["title"], body]) != entry["digest"]:
             raise GatewayError("材料校验失败，请核实本地状态")
         return body
@@ -205,8 +213,11 @@ class Store:
                 yield {"key": row["key"], "version": row["version"], "deleted": 1, "body": ""}, True
 
     def save(self, batch, key, title, text, expected, deleted=False, audience=None):
+        if key == "allowed_paths" and not deleted:
+            parse_allowed_paths(text, strict=True)
+        else:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
         title = " ".join(title.split())
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
         if not key or len(key) > 80 or not title or len(title) > 160 or len(text.encode()) > 128_000:
             raise GatewayError("材料键、标题或正文超出限制")
         if key == "spec" and deleted:
@@ -328,15 +339,19 @@ class Store:
             raise GatewayError("运行不存在")
         return row
 
+    def replay(self, batch, request, signature, legacy_signature=None):
+        existing = self.one("SELECT * FROM runs WHERE batch=? AND request=?", (batch, request))
+        if existing and existing["signature"] not in (signature, legacy_signature):
+            raise GatewayError("同一请求标识对应不同输入")
+        return existing
+
     def claim(self, batch, role, request, signature, version, writable, owner, manual=False,
-              expected_roles=None, effective_role=None):
+              expected_roles=None, effective_role=None, legacy_signature=None):
         with self.write():
-            row = self.batch(batch)
-            existing = self.one("SELECT * FROM runs WHERE batch=? AND request=?", (batch, request))
+            existing = self.replay(batch, request, signature, legacy_signature)
             if existing:
-                if existing["signature"] != signature:
-                    raise GatewayError("同一请求标识对应不同输入")
                 return existing, False
+            row = self.batch(batch)
             if version != row["version"]:
                 raise GatewayError("请使用当前材料版本")
             if expected_roles is not None and row["roles"] != expected_roles:
@@ -349,6 +364,19 @@ class Store:
                 raise GatewayError("项目路径或配置已变化")
             if within(self.config.state, root):
                 raise GatewayError("状态目录位于项目内")
+            is_agy = effective_role is not None and effective_role["runtime"] == "agy"
+            if is_agy or writable:
+                occupied = self.db.execute(
+                    """SELECT DISTINCT root FROM runs WHERE (ended IS NULL OR status='needs_reconciliation')
+                       AND ((? AND writable=1) OR (? AND json_extract(effective_role, '$.runtime')='agy'))""",
+                    (is_agy, writable),
+                )
+                for record in occupied:
+                    other = Path(record["root"])
+                    if record["root"] == str(root) or (
+                        other.is_dir() and (within(root, other) or within(other, root))
+                    ):
+                        raise GatewayError("批次或工作树已占用")
             run = uuid.uuid4().hex
             t = time.time()
             try:

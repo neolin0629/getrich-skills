@@ -10,7 +10,7 @@ import uuid
 
 from .adapter import changes, group_exists, process_identity, snapshot
 from .config import Config, GatewayError, USER_STATE, canonical, private_file
-from .history import cumulative_diff, write_history, write_metadata
+from .history import cumulative_diff, run_allowed_paths, write_history, write_metadata
 from .runner import Runner
 from .store import Store
 
@@ -148,7 +148,11 @@ def local_command(store, args):
             run, _ = store.claim(args.batch_id, args.role_id, uuid.uuid4().hex, "manual",
                                  batch["version"], True, "manual", manual=True)
             try:
+                allowed_patterns = run_allowed_paths(store, run)
                 before = snapshot(run["root"], store.config.state)
+                folder = store.config.state / "runs" / run["id"]
+                folder.mkdir(mode=0o700)
+                private_file(folder / "allowed_paths.json", canonical(allowed_patterns).encode())
             except Exception:
                 store.update(run["id"], "manual", status="failed", ended=time.time())
                 raise
@@ -202,9 +206,14 @@ def finish_handoff(store, run, action):
             if not run["before"]:
                 raise GatewayError("缺少接手前快照")
             before = json.loads(run["before"])
+            allowed_paths = store.config.state / "runs" / run["id"] / "allowed_paths.json"
+            try:
+                allowed_patterns = json.loads(allowed_paths.read_text())
+            except FileNotFoundError:
+                allowed_patterns = run_allowed_paths(store, run)
             after = snapshot(run["root"], store.config.state)
             patch = changes(run["root"], store.config.state, before, after)
-            overlap, drift = write_metadata(store, run, before, after)
+            overlap, drift = write_metadata(store, run, before, after, allowed_patterns=allowed_patterns)
             fields.update(after=canonical(after), diff_path=f'runs/{run["id"]}/manual.diff',
                           overlap=overlap, drift=drift, status="handed_off", reason=None)
             if (before["index"], before["head"]) != (after["index"], after["head"]):

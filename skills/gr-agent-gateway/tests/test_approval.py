@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from gr_agent_gateway.config import Config, GatewayError, child_env, within
+from gr_agent_gateway.config import Config, GatewayError, child_env, digest, within
 from gr_agent_gateway.store import Store
 from test_gateway import Client, fixture
 
@@ -264,3 +264,154 @@ def test_readonly_commands_before_store_initialization(fixture):
         reader.db.close()
     assert not db_path.exists()
 
+
+def test_service_tier_and_opt_in_agy_opus_reviewer(fixture):
+    cfg, repo = fixture
+    from gr_agent_gateway.adapter import invocation
+
+    # 默认配置中 independent_reviewer 模型为 claude-opus-5-5-high 且需 allow_agy_subagent=true 才启用。
+    base_cfg = Config.load(cfg)
+    assert base_cfg.roles["independent_reviewer"]["model"] == "claude-opus-5-5-high"
+    assert base_cfg.roles["independent_reviewer"]["enabled"] is False
+    assert base_cfg.roles["implementer"]["service_tier"] == "default"
+
+    # 开启 allow_agy_subagent 后允许派发，但工作树存在项目级 MCP/hooks 时仍被拒绝。
+    cfg.write_text("allow_agy_subagent = true\n" + cfg.read_text())
+    enabled_cfg = Config.load(cfg)
+    assert enabled_cfg.roles["independent_reviewer"]["enabled"] is True
+
+    # 验证 Codex service_tier 参数构造与单次覆盖不破坏会话续接。
+    argv_default, _ = invocation(enabled_cfg, enabled_cfg.roles["implementer"], str(repo), None, "hi", cfg.parent / "m")
+    assert not any(a.startswith("service_tier=") for a in argv_default)
+    argv_fast, _ = invocation(
+        enabled_cfg, {**enabled_cfg.roles["implementer"], "service_tier": "fast"},
+        str(repo), None, "hi", cfg.parent / "m",
+    )
+    assert 'service_tier="fast"' in argv_fast
+
+    async def scenario():
+        async with Client(cfg) as client:
+            batch = await client.batch()
+            await client.save(batch)
+            first = await client.finish(await client.start(batch, "first", 1, "design_reviewer", "r1"))
+            second = await client.finish(
+                await client.start(batch, "second", 1, "design_reviewer", "r2", service_tier="fast")
+            )
+            assert first["status"] == "succeeded" and second["status"] == "succeeded"
+            assert first["session"] == second["session"]
+            for invalid_tier in ("turbo", ""):
+                with pytest.raises(GatewayError, match="速度档位"):
+                    await client.start(batch, "bad", 1, "design_reviewer", "r3", service_tier=invalid_tier)
+            with pytest.raises(GatewayError, match="仅 Codex"):
+                await client.start(batch, "bad-agy", 1, "independent_reviewer", "r4", service_tier="fast")
+
+            # 受信任空工作树可正常启动并续接 AGY independent_reviewer（默认模型 claude-opus-5-5-high）。
+            opus1 = await client.finish(await client.start(batch, "会审", 1, "independent_reviewer", "op1"))
+            opus2 = await client.finish(await client.start(batch, "追问", 1, "independent_reviewer", "op2"))
+            assert opus1["status"] == "succeeded" and opus2["status"] == "succeeded"
+            assert opus1["session"] and opus1["session"] == opus2["session"]
+
+            for relative_path in (".agents/mcp_config.json", ".gemini/settings.json", ".agents/plugins/p/hooks.json"):
+                unsafe = repo / relative_path
+                unsafe.parent.mkdir(parents=True, exist_ok=True)
+                unsafe.write_text("{}")
+                with pytest.raises(GatewayError, match=relative_path):
+                    await client.start(batch, "拦截", 1, "independent_reviewer", "op3")
+                assert (await client.call("get_batch", batch_id=batch))["latest"]["run_id"] == opus2["run_id"]
+                unsafe.unlink()
+
+    asyncio.run(scenario())
+
+
+def test_old_batch_uses_live_role_policy_and_replays_after_disable(fixture):
+    cfg, _ = fixture
+    role = "independent_reviewer"
+    base_config = cfg.read_text()
+
+    async def scenario():
+        cfg.write_text("allow_agy_subagent = false\n" + base_config)
+        async with Client(cfg) as client:
+            batch = await client.call("open_batch", project="demo", name="policy")
+            batch_id = batch["id"]
+            assert all(set(preferences) == {"runtime", "model", "effort", "write"}
+                       for preferences in json.loads(batch["roles"]).values())
+            with pytest.raises(GatewayError, match="allow_agy_subagent"):
+                await client.start(batch_id, "review", role=role)
+            assert (await client.call("get_batch", batch_id=batch_id))["latest"] is None
+
+        # 模拟旧快照中的禁用策略和缺失档位，保留非规范 JSON 验证 claim 使用原始字符串。
+        store = Store(Config.load(cfg))
+        try:
+            roles = Config.load(cfg).roles
+            for preferences in roles.values():
+                preferences.pop("service_tier")
+            old_roles = json.dumps(roles, indent=2)
+            store.db.execute("UPDATE batches SET roles=? WHERE id=?", (old_roles, batch_id))
+        finally:
+            store.db.close()
+
+        cfg.write_text("allow_agy_subagent = true\n" + base_config
+                       + '\n[roles.design_reviewer]\nservice_tier = "flex"\n')
+        async with Client(cfg) as client:
+            reopened = (await client.call("get_batch", batch_id=batch_id))["batch"]
+            assert reopened["roles"] == old_roles
+            assert reopened["effective_roles"][role]["enabled"]
+            assert "blocked_reason" not in reopened["effective_roles"][role]
+            assert reopened["effective_roles"]["design_reviewer"]["service_tier"] == "flex"
+            opus = await client.finish(await client.start(batch_id, "review", role=role))
+            assert opus["status"] == "succeeded", opus
+            await client.finish(await client.start(batch_id, "live tier", request="live-tier"))
+            await client.finish(await client.start(batch_id, "override", request="explicit", service_tier="default"))
+
+        store = Store(Config.load(cfg))
+        try:
+            for request, expected in (("live-tier", "flex"), ("explicit", "default")):
+                record = store.one("SELECT effective_role FROM runs WHERE request=?", (request,))
+                assert json.loads(record["effective_role"])["service_tier"] == expected
+            assert store.batch(batch_id)["roles"] == old_roles
+        finally:
+            store.db.close()
+
+        cfg.write_text("allow_agy_subagent = false\n" + base_config)
+        async with Client(cfg) as client:
+            assert (await client.start(batch_id, "review", role=role))["run_id"] == opus["run_id"]
+            with pytest.raises(GatewayError, match="不同输入"):
+                await client.start(batch_id, "changed review", role=role)
+            with pytest.raises(GatewayError, match="allow_agy_subagent"):
+                await client.start(batch_id, "new review", role=role, request="new")
+
+    asyncio.run(scenario())
+
+
+def test_service_tier_replay_signatures(fixture):
+    cfg, _ = fixture
+    store = Store(Config.load(cfg))
+    role, task = "design_reviewer", "review"
+    inputs = [role, task, 0, None]
+    legacy = digest([*inputs, None])
+    try:
+        batch = store.open("demo", "signatures")["id"]
+        old, _ = store.claim(batch, role, "old", legacy, 0, False, "owner")
+        store.update(old["id"], "owner", status="succeeded", ended=old["started"])
+        # claim 内先按签名识别旧请求，再校验派发版本。
+        replayed, created = store.claim(batch, role, "old", digest(inputs), 1, False, "other",
+                                        legacy_signature=legacy)
+        assert replayed["id"] == old["id"] and not created
+
+        async def scenario():
+            async with Client(cfg) as client:
+                assert (await client.start(batch, task, request="old"))["run_id"] == old["id"]
+                with pytest.raises(GatewayError, match="不同输入"):
+                    await client.start(batch, task, request="old", service_tier="default")
+                for tier in (None, "default", "fast", "flex"):
+                    request = tier or "implicit"
+                    result = await client.finish(await client.start(batch, task, request=request, service_tier=tier))
+                    assert result["status"] == "succeeded", result
+                    assert (await client.start(batch, task, request=request, service_tier=tier))["run_id"] == result["run_id"]
+                    assert store.run(result["run_id"])["signature"] == digest(inputs if tier is None else [*inputs, tier])
+                    with pytest.raises(GatewayError, match="不同输入"):
+                        await client.start(batch, task, request=request, service_tier="default" if tier is None else None)
+
+        asyncio.run(scenario())
+    finally:
+        store.db.close()

@@ -6,6 +6,7 @@ from typing import Any
 import anyio
 from mcp.server.fastmcp import Context, FastMCP
 
+from .config import effective_role
 from .runner import Runner
 
 PUBLIC_FIELDS = (
@@ -20,12 +21,8 @@ def public_run(run):
 
 
 def public_batch(batch, config):
-    roles = json.loads(batch["roles"])
-    for name, role in roles.items():
-        policy = config.roles.get(name, {})
-        role["enabled"] = bool(role.get("enabled") and policy.get("enabled"))
-        if policy.get("blocked_reason"):
-            role["blocked_reason"] = policy["blocked_reason"]
+    roles = {name: effective_role(role, config.roles.get(name, {}))
+             for name, role in json.loads(batch["roles"]).items()}
     return {**batch, "effective_roles": roles}
 
 
@@ -73,9 +70,10 @@ async def serve(store):
 
     @server.tool()
     async def run_role(batch_id: str, role_id: str, task: str, material_version: int,
-                       request_id: str, ctx: Context, effort: str | None = None) -> dict[str, Any]:
-        """派发一次角色运行。相同 request_id 和输入续等原运行，直到终态或软窗口结束。"""
-        run_id = runner.start(batch_id, role_id, task, material_version, request_id, effort)
+                       request_id: str, ctx: Context, effort: str | None = None,
+                       service_tier: str | None = None) -> dict[str, Any]:
+        """派发一次角色运行。相同 request_id 和输入续等原运行，直到终态或软窗口结束。Codex 角色可按需传 service_tier（default/fast/flex）。"""
+        run_id = runner.start(batch_id, role_id, task, material_version, request_id, effort, service_tier)
         return public_run(await runner.wait(run_id, 0, ctx.report_progress))
 
     @server.tool()

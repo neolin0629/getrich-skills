@@ -16,6 +16,9 @@ if "--input-format" in args:
     data = json.loads(prompt)
     assert data["event"] == "user" and "--output-format" in args
     assert "VIRTUAL_ENV" not in os.environ
+    settings = json.loads(args[args.index("--settings") + 1])
+    denied = settings["permissions"]["deny"]
+    assert isinstance(denied, list) and denied and all(isinstance(rule, str) and rule.strip() for rule in denied)
     session = args[args.index("--conversation") + 1] if "--conversation" in args else str(uuid.uuid4())
     assert "--disable-slash-commands" in args
     if "carbon-error" in data["message"]["content"]:
