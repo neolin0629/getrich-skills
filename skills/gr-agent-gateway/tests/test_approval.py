@@ -288,6 +288,11 @@ def test_service_tier_and_opt_in_agy_opus_reviewer(fixture):
         str(repo), None, "hi", cfg.parent / "m",
     )
     assert 'service_tier="fast"' in argv_fast
+    argv_agy, _ = invocation(enabled_cfg, enabled_cfg.roles["independent_reviewer"], str(repo), None, "hi", cfg.parent / "m")
+    agy_settings = json.loads(argv_agy[argv_agy.index("--settings") + 1])
+    assert agy_settings["permissions"]["deny"] == [
+        "mcp(*)", "write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)",
+    ]
 
     async def scenario():
         async with Client(cfg) as client:
@@ -351,13 +356,13 @@ def test_old_batch_uses_live_role_policy_and_replays_after_disable(fixture):
             store.db.close()
 
         cfg.write_text("allow_agy_subagent = true\n" + base_config
-                       + '\n[roles.design_reviewer]\nservice_tier = "flex"\n')
+                       + '\n[roles.design_reviewer]\nservice_tier = "fast"\n')
         async with Client(cfg) as client:
             reopened = (await client.call("get_batch", batch_id=batch_id))["batch"]
             assert reopened["roles"] == old_roles
             assert reopened["effective_roles"][role]["enabled"]
             assert "blocked_reason" not in reopened["effective_roles"][role]
-            assert reopened["effective_roles"]["design_reviewer"]["service_tier"] == "flex"
+            assert reopened["effective_roles"]["design_reviewer"]["service_tier"] == "fast"
             opus = await client.finish(await client.start(batch_id, "review", role=role))
             assert opus["status"] == "succeeded", opus
             await client.finish(await client.start(batch_id, "live tier", request="live-tier"))
@@ -365,7 +370,7 @@ def test_old_batch_uses_live_role_policy_and_replays_after_disable(fixture):
 
         store = Store(Config.load(cfg))
         try:
-            for request, expected in (("live-tier", "flex"), ("explicit", "default")):
+            for request, expected in (("live-tier", "fast"), ("explicit", "default")):
                 record = store.one("SELECT effective_role FROM runs WHERE request=?", (request,))
                 assert json.loads(record["effective_role"])["service_tier"] == expected
             assert store.batch(batch_id)["roles"] == old_roles
@@ -403,7 +408,9 @@ def test_service_tier_replay_signatures(fixture):
                 assert (await client.start(batch, task, request="old"))["run_id"] == old["id"]
                 with pytest.raises(GatewayError, match="不同输入"):
                     await client.start(batch, task, request="old", service_tier="default")
-                for tier in (None, "default", "fast", "flex"):
+                with pytest.raises(GatewayError, match="速度档位"):
+                    await client.start(batch, task, request="unsupported-flex", service_tier="flex")
+                for tier in (None, "default", "fast"):
                     request = tier or "implicit"
                     result = await client.finish(await client.start(batch, task, request=request, service_tier=tier))
                     assert result["status"] == "succeeded", result

@@ -77,9 +77,9 @@ uv run --locked python scripts/check_host_wait.py --seconds 1200 --silent
 
 初始软等待为 20 秒。日常任务预计持续数分钟时，可在 AGY 受保护的 MCP 配置中为 Gateway 条目设 `"timeoutSeconds": 1260`，同时在 Gateway 的 TOML 设 `soft_wait_seconds = 1200`。本机在该宿主时限下，成功完成一次开启进度通知的 20 分钟 MCP 等待探针。通常只需一次派发，超过软窗口时用同一个 `run_id` 续等。宿主时限未知时保留初始短窗口。
 
-Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast` / `flex`），默认关闭 `fast` 避免静默消耗双倍额度。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
+Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast`），默认关闭 `fast` 避免静默消耗双倍额度。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
 
-`independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-carbon-high`）。因 AGY 1.5.18 初始化时仍会启动发现到的 MCP 服务，需由操作者确认本机全局 MCP 可信后在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 会拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json`，以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`。同一工作树的 AGY 运行与自动写回合、人工接手互斥。
+`independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-carbon-high`）。因 AGY 1.5.18 初始化时仍会启动发现到的 MCP 服务，且其权限引擎暂不拦截 `search_web` 等工具，需由操作者确认本机全局 MCP 及目标代码库均受信任后，在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 拒绝 `mcp(*)`、`write_file(*)`、`command(*)`、`read_url(*)`、`execute_url(*)`、`download_url(*)`，拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json` 以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`，并对同一工作树的 AGY 运行与自动写回合、人工接手实施双向互斥。
 
 ### 本机试跑记录
 

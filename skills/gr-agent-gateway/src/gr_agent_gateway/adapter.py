@@ -52,9 +52,8 @@ def invocation(config, role, root, session, prompt, last_message):
         settings = dict(config.agy_settings)
         permissions = dict(settings.get("permissions", {}))
         denied = [
-            "mcp(*)", "write_file(*)", "write_to_file(*)", "edit_file(*)",
-            "replace_file_content(*)", "multi_replace_file_content(*)",
-            "command(*)", "run_command(*)",
+            "mcp(*)", "write_file(*)", "command(*)",
+            "read_url(*)", "execute_url(*)", "download_url(*)",
         ]
         permissions["deny"] = list(dict.fromkeys([*permissions.get("deny", []), *denied]))
         settings["permissions"] = permissions

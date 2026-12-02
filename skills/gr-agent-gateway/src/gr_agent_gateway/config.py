@@ -20,7 +20,7 @@ ROLES = {
     "independent_reviewer": ("agy", "claude-opus-5-5-high", "inherit"),
 }
 EFFORTS = {"inherit", "low", "medium", "high", "xhigh", "max"}
-SERVICE_TIERS = {"default", "fast", "flex"}
+SERVICE_TIERS = {"default", "fast"}
 ROLE_POLICY_FIELDS = {"enabled", "blocked_reason", "service_tier"}
 USER_STATE = Path.home() / "Library/Application Support/gr-agent-gateway"
 

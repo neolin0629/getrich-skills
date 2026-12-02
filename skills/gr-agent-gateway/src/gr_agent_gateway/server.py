@@ -72,7 +72,7 @@ async def serve(store):
     async def run_role(batch_id: str, role_id: str, task: str, material_version: int,
                        request_id: str, ctx: Context, effort: str | None = None,
                        service_tier: str | None = None) -> dict[str, Any]:
-        """派发一次角色运行。相同 request_id 和输入续等原运行，直到终态或软窗口结束。Codex 角色可按需传 service_tier（default/fast/flex）。"""
+        """派发一次角色运行。相同 request_id 和输入续等原运行，直到终态或软窗口结束。Codex 角色可按需传 service_tier（default/fast）。"""
         run_id = runner.start(batch_id, role_id, task, material_version, request_id, effort, service_tier)
         return public_run(await runner.wait(run_id, 0, ctx.report_progress))
 
