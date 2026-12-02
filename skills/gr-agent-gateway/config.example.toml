@@ -5,6 +5,8 @@ soft_wait_seconds = 20
 detached_grace_seconds = 45
 approval_mode = "local"
 local_boundary_verified = false
+# 确认本机全局 MCP 均受信任且目标仓库无未授权项目级 MCP/hooks 后，可设为 true 以按需启用 AGY 独立复核（如 Claude Opus 5.5）。
+allow_agy_subagent = false
 
 [projects]
 demo = "/absolute/path/to/git-worktree"
@@ -12,17 +14,20 @@ demo = "/absolute/path/to/git-worktree"
 [roles.design_reviewer]
 model = "gpt-6.2-astra"
 effort = "high"
+service_tier = "default"
 
 [roles.implementer]
 model = "gpt-6.2-sol"
 effort = "medium"
+service_tier = "default"  # 可设为 "fast" 提速（2x 额度消耗），或单次调用时通过 run_role 覆盖
 
 [roles.code_reviewer]
 model = "gpt-6.2-astra"
 effort = "high"
+service_tier = "default"
 
-# AGY 1.5.18 会加载已禁用调用的第三方 MCP 服务。本版强制暂停 Carbon。
+# AGY 1.5.18 初始化时会启动发现到的 MCP 服务。仅在 allow_agy_subagent = true 且目标工作树无项目级 MCP/hooks 时启用。
 [roles.independent_reviewer]
-model = "gemini-4-carbon-high"
+model = "claude-opus-5-5-high"
 effort = "inherit"
 enabled = false

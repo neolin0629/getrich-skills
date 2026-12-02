@@ -17,17 +17,45 @@ from pathlib import Path
 from .config import GatewayError, canonical, child_env, digest
 
 
-def invocation(config, role, root, session, prompt, last_message):
+def _check_agy_workspace_safety(root):
+    """拦截工作树内可能被 AGY 初始化阶段自动启动的项目级 MCP 或钩子配置。"""
+    base = Path(root)
+    for folder in (".agents", ".agent", "_agents", "_agent"):
+        candidate = base / folder
+        for filename in ("mcp_config.json", "hooks.json"):
+            path = candidate / filename
+            if path.exists() or path.is_symlink():
+                raise GatewayError(f"工作树存在 {path.relative_to(base)}，已拒绝启动 AGY 子角色")
+            for path in (candidate / "plugins").glob(f"*/{filename}"):
+                raise GatewayError(f"工作树存在 {path.relative_to(base)}，已拒绝启动 AGY 子角色")
+    for filename in ("settings.json", "mcp_config.json", "hooks.json"):
+        path = base / ".gemini" / filename
+        if path.exists() or path.is_symlink():
+            raise GatewayError(f"工作树存在 {path.relative_to(base)}，已拒绝启动 AGY 子角色")
+
+
+def preflight(config, role, root):
     runtime = role["runtime"]
     executable = config.executables.get(runtime)
     if not role["enabled"] and role.get("blocked_reason"):
         raise GatewayError(role["blocked_reason"])
-    if not executable or not role["enabled"]:
+    if not role["enabled"] or not executable or not Path(executable).is_file() or not os.access(executable, os.X_OK):
         raise GatewayError(f"当前角色未启用或未安装 {runtime}")
     if runtime == "agy":
+        _check_agy_workspace_safety(root)
+    return executable
+
+
+def invocation(config, role, root, session, prompt, last_message):
+    executable = preflight(config, role, root)
+    if role["runtime"] == "agy":
         settings = dict(config.agy_settings)
         permissions = dict(settings.get("permissions", {}))
-        permissions["deny"] = [*permissions.get("deny", []), "mcp(*)", "write_file(*)", "command(*)"]
+        denied = [
+            "mcp(*)", "write_file(*)", "command(*)",
+            "read_url(*)", "execute_url(*)", "download_url(*)",
+        ]
+        permissions["deny"] = list(dict.fromkeys([*permissions.get("deny", []), *denied]))
         settings["permissions"] = permissions
         argv = [executable, "--disable-slash-commands", "--input-format", "stream-json", "--output-format",
                 "stream-json", "--sandbox", "--settings",
@@ -52,6 +80,9 @@ def invocation(config, role, root, session, prompt, last_message):
     }
     if role["effort"] != "inherit":
         overrides["model_reasoning_effort"] = role["effort"]
+    tier = role.get("service_tier", "default")
+    if tier and tier != "default":
+        overrides["service_tier"] = tier
     if role["write"]:
         overrides["sandbox_workspace_write.network_access"] = False
     for key, value in overrides.items():

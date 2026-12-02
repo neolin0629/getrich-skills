@@ -17,10 +17,23 @@ ROLES = {
     "design_reviewer": ("codex", "gpt-6.2-astra", "high"),
     "implementer": ("codex", "gpt-6.2-sol", "medium"),
     "code_reviewer": ("codex", "gpt-6.2-astra", "high"),
-    "independent_reviewer": ("agy", "gemini-4-carbon-high", "inherit"),
+    "independent_reviewer": ("agy", "claude-opus-5-5-high", "inherit"),
 }
 EFFORTS = {"inherit", "low", "medium", "high", "xhigh", "max"}
+SERVICE_TIERS = {"default", "fast"}
+ROLE_POLICY_FIELDS = {"enabled", "blocked_reason", "service_tier"}
 USER_STATE = Path.home() / "Library/Application Support/gr-agent-gateway"
+
+
+def role_preferences(role):
+    return {key: role[key] for key in ("runtime", "model", "effort", "write")}
+
+
+def effective_role(preferences, policy):
+    role = {key: value for key, value in preferences.items() if key not in ROLE_POLICY_FIELDS}
+    role.update(enabled=False, service_tier="default")
+    role.update({key: policy[key] for key in ROLE_POLICY_FIELDS if key in policy})
+    return role
 
 
 def canonical(value):
@@ -135,19 +148,26 @@ class Config:
             exe = shutil.which(data.get("executables", {}).get(runtime, runtime), path=env.get("PATH"))
             if exe:
                 executables[runtime] = str(Path(exe).absolute())
+        allow_agy = data.get("allow_agy_subagent") is True
         roles = {}
         for name, (runtime, model, effort) in ROLES.items():
             given = data.get("roles", {}).get(name, {})
+            tier = given.get("service_tier", "default")
+            if tier not in SERVICE_TIERS:
+                raise GatewayError(f"角色速度档位不支持：{name}")
+            if runtime != "codex" and tier != "default":
+                raise GatewayError(f"仅 Codex 角色支持 service_tier：{name}")
             roles[name] = {
                 "runtime": runtime, "model": given.get("model", model),
                 "effort": given.get("effort", effort),
+                "service_tier": tier,
                 "write": name == "implementer",
                 "enabled": given.get("enabled", runtime == "codex"),
             }
-            if runtime == "agy":
+            if runtime == "agy" and not allow_agy:
                 roles[name].update(
                     enabled=False,
-                    blocked_reason="AGY 1.5.18 会在禁止工具调用时启动继承的 MCP 服务，本版暂停 Carbon 派发",
+                    blocked_reason="AGY 子进程默认关闭（需确认本机全局 MCP 可信后在配置中显式设 allow_agy_subagent = true）",
                 )
             if roles[name]["effort"] not in EFFORTS:
                 raise GatewayError(f"角色推理强度不支持：{name}")

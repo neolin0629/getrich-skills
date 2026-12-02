@@ -17,16 +17,17 @@ Gateway 注册在 AGY 主端，子角色使用已登录的 Codex CLI。每个批
 需要 macOS、Git、Python 3.12+、uv，以及已登录的 Codex CLI 与 AGY CLI。从克隆后的仓库根目录开始执行。
 
 ```sh
-cd gr-agent-gateway
+cd skills/gr-agent-gateway
 uv sync --locked
 install -d -m 700 "$HOME/Library/Application Support/gr-agent-gateway"
 cp -n config.example.toml "$HOME/Library/Application Support/gr-agent-gateway/config.toml"
 ```
 
-在复制出的 `config.toml` 中，把 `[projects]` 下的 `demo` 设为已有 Git 工作树的绝对路径。然后在当前子项目目录将服务注册到 AGY。
+在复制出的 `config.toml` 中，把 `[projects]` 下的 `demo` 设为已有 Git 工作树的绝对路径。将下方的 `GATEWAY_BIN` 设为受保护安装中的 `agent-gateway` 绝对路径，再将服务注册到 AGY。
 
 ```sh
-agy mcp add gr-agent-gateway "$PWD/.venv/bin/agent-gateway" serve
+GATEWAY_BIN=/path/to/protected/bin/agent-gateway
+agy mcp add gr-agent-gateway "$GATEWAY_BIN" serve
 ```
 
 新开 AGY 对话，按 [AGY 工作流](AGY.md) 发起设计审核。状态目录须在 AGY、Codex 子角色以及所有登记工作树的可写范围之外。保留终端沙盒，避免永久放行能修改 Gateway 配置、执行入口或状态的命令。正式安装时，服务源码、虚拟环境及其父目录同样需要对 Agent 保持不可写。如果当前工作树包含本项目源码，在项目目录执行 `uv tool install .`，将 MCP command 换成受保护位置的 `agent-gateway` 绝对路径。离线测试使用临时夹具。
@@ -35,26 +36,28 @@ agy mcp add gr-agent-gateway "$PWD/.venv/bin/agent-gateway" serve
 
 本版通过独立终端批准。先在目标机器验证主 AGY 的 shell 无法修改 Gateway 配置和状态、无法自行登记批准，且 Sol 只能向获准目录写入。验证通过后，在受保护配置中设置 `local_boundary_verified = true`。该字段是操作者对已验证边界的声明。本机 AGY 1.5.18 的临时测试中，配置逐次 Ask 后仍出现无人点击就写入批准的情况。Gateway 因此取消了 MCP 批准入口，旧的 `approval_mode = "agy_ask"` 配置也回退到本地批准。
 
+在管理终端将 `GATEWAY_BIN` 设为注册 MCP 时使用的同一个受保护绝对路径。仅当 Gateway 项目与虚拟环境均位于对 Agent 不可写的受保护目录时，才可用 `uv run agent-gateway` 执行本地管理命令。
+
 ```sh
-uv run agent-gateway list-batches --project demo
-uv run agent-gateway show-spec BATCH_ID
-uv run agent-gateway approve BATCH_ID SPEC_VERSION
-uv run agent-gateway watch BATCH_ID
-uv run agent-gateway diff BATCH_ID --cumulative
-uv run agent-gateway cancel RUN_ID
+"$GATEWAY_BIN" list-batches --project demo
+"$GATEWAY_BIN" show-spec BATCH_ID
+"$GATEWAY_BIN" approve BATCH_ID SPEC_VERSION
+"$GATEWAY_BIN" watch BATCH_ID
+"$GATEWAY_BIN" diff BATCH_ID --cumulative
+"$GATEWAY_BIN" cancel RUN_ID
 ```
 
 `show-spec` 展示定稿、需求、验收条件等当前约束的正文、撤销记录及合并摘要。修改任一约束会触发重批。四个证据键 `design_review`、`code_review`、`test_results`、`run_report` 可以在已有批准下持续更新。这些报告可用 `save_material.audience` 指定角色 ID。保存时按角色校验 256 KB 材料预算。继续已有工作可用 `open_batch(create=false)`，拼错名称会提示重新查找。
 
 升级已有状态库时先结束各窗口的运行并关闭旧版 Gateway，再启动新版本。首次可写连接自动升级 SQLite，保留已有批次、运行、材料与原生会话。旧版批准仅覆盖定稿，新版使用前需重新核对并批准当前约束。
 
-`cancel` 先登记停止请求。通过 watch 确认终态及现场再修改代码。若 Gateway 崩溃后留下 `needs_reconciliation`，先核实进程和改动，再运行 `agent-gateway resolve RUN_ID`。人工接手先执行 `agent-gateway handoff begin BATCH_ID implementer`，取得占用及会话 ID。结束原生会话后执行 `agent-gateway handoff end BATCH_ID`，登记人工差异并释放占用。放弃交接时关闭人工会话，再执行 `agent-gateway handoff abort BATCH_ID`，核实现场后用 `resolve RUN_ID` 解除占用。角色原生会话无法恢复时，用户可通过 `reset-session BATCH_ID ROLE_ID` 保留历史并开启新会话。
+`cancel` 先登记停止请求。通过 watch 确认终态及现场再修改代码。若 Gateway 崩溃后留下 `needs_reconciliation`，先核实进程和改动，再运行 `"$GATEWAY_BIN" resolve RUN_ID`。人工接手先执行 `"$GATEWAY_BIN" handoff begin BATCH_ID implementer`，取得占用及会话 ID。结束原生会话后执行 `"$GATEWAY_BIN" handoff end BATCH_ID`，登记人工差异并释放占用。放弃交接时关闭人工会话，再执行 `"$GATEWAY_BIN" handoff abort BATCH_ID`，核实现场后用 `resolve RUN_ID` 解除占用。角色原生会话无法恢复时，用户可通过 `reset-session BATCH_ID ROLE_ID` 保留历史并开启新会话。
 
 代码复审会收到从批次首次写入前至最近写回合结束的累计净差异，以及最近的开发报告与各次人工差异。累计净差异与人工差异合计分别限 128 KB。超过任一上限时，自动复审返回原因，完整累计差异仍可用 `diff BATCH_ID --cumulative` 查看。
 
 ### 长任务怎么观察
 
-另开终端运行 `uv run agent-gateway watch BATCH_ID`。`last_activity` 是子角色的最近活动，`heartbeat_age_seconds` 表示 Gateway 距上次更新心跳已有多久。持续有心跳且长时间没有新活动时，子角色可能正在等模型或运行测试。按 Esc 后工作树仍可能在宽限期内发生变化，默认宽限为 45 秒。需要立即停止时，使用 watch 返回的 `run_id` 执行 `cancel`，观察到 `cancelled` 后再接手；出现 `needs_reconciliation` 时先核实进程与文件。
+另开终端，用相同的受保护路径设定 `GATEWAY_BIN` 后运行 `"$GATEWAY_BIN" watch BATCH_ID`。`last_activity` 是子角色的最近活动，`heartbeat_age_seconds` 表示 Gateway 距上次更新心跳已有多久。持续有心跳且长时间没有新活动时，子角色可能正在等模型或运行测试。按 Esc 后工作树仍可能在宽限期内发生变化，默认宽限为 45 秒。需要立即停止时，使用 watch 返回的 `run_id` 执行 `cancel`，观察到 `cancelled` 后再接手；出现 `needs_reconciliation` 时先核实进程与文件。
 
 ## 验证
 
@@ -74,7 +77,9 @@ uv run --locked python scripts/check_host_wait.py --seconds 1200 --silent
 
 初始软等待为 20 秒。日常任务预计持续数分钟时，可在 AGY 受保护的 MCP 配置中为 Gateway 条目设 `"timeoutSeconds": 1260`，同时在 Gateway 的 TOML 设 `soft_wait_seconds = 1200`。本机在该宿主时限下，成功完成一次开启进度通知的 20 分钟 MCP 等待探针。通常只需一次派发，超过软窗口时用同一个 `run_id` 续等。宿主时限未知时保留初始短窗口。
 
-本版暂停 `independent_reviewer`。AGY 1.5.18 在禁止调用第三方 MCP 工具时，仍可能在初始化阶段启动项目配置的 MCP 服务。为避免子角色启动未经批准的程序，Gateway 强制关闭 Carbon 并记录 `blocked_reason`，配置写入 `enabled = true` 也会得到相同结果。主 AGY 仍可按注册的 MCP 调用 Codex 审核和开发角色。
+Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast`），默认关闭 `fast` 避免静默消耗双倍额度。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
+
+`independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-carbon-high`）。因 AGY 1.5.18 初始化时仍会启动发现到的 MCP 服务，且其权限引擎暂不拦截 `search_web` 等工具，需由操作者确认本机全局 MCP 及目标代码库均受信任后，在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 拒绝 `mcp(*)`、`write_file(*)`、`command(*)`、`read_url(*)`、`execute_url(*)`、`download_url(*)`，拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json` 以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`，并对同一工作树的 AGY 运行与自动写回合、人工接手实施双向互斥。
 
 ### 本机试跑记录
 

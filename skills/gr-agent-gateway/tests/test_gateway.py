@@ -27,7 +27,7 @@ def git(root, *args):
 @pytest.fixture
 def fixture(tmp_path):
     # 状态放在项目外的独立目录。离线假 CLI 不模拟实际 OS 沙盒。
-    base = os.environ.get("GR_GATEWAY_TEST_PARENT", Path(__file__).resolve().parents[2])
+    base = os.environ.get("GR_GATEWAY_TEST_PARENT", Path(__file__).resolve().parents[3])
     with tempfile.TemporaryDirectory(prefix=".test-state-", dir=base) as home:
         home = Path(home)
         repo = tmp_path / "my.repo"
@@ -232,9 +232,9 @@ def test_t08_t12_t15_carbon_and_nested_tools(fixture, monkeypatch):
         async with Client(cfg) as client:
             batch = await client.batch()
             await client.save(batch)
-            result = await client.finish(await client.start(batch, "复核", 1, "independent_reviewer"))
-            assert result["status"] == "failed" and result["session"] is None
-            assert "Carbon" in result["reason"] or "AGY" in result["reason"]
+            with pytest.raises(GatewayError, match="allow_agy_subagent"):
+                await client.start(batch, "复核", 1, "independent_reviewer")
+            assert (await client.call("get_batch", batch_id=batch))["latest"] is None
 
     asyncio.run(scenario())
 
