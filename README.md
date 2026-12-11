@@ -39,6 +39,7 @@ npx skills remove -g --skill gr-search
 | `gr-chinese-typography-rules` | 检查或统一中文排版，覆盖中英文空格、标点、引号、数字、日期和金融表达，附机械自检脚本 |
 | `gr-content-ai-avoid` | 保留事实与作者风格，按 6 层、39 条规则减少套话，提供脚本候选与人工复核 |
 | `gr-content-review` | 按承诺、证据、概念、立场与细节、读者五问评审内容，给最多三个优先项和最小修改；提取候选金句并配合个人文摘库检索复用 |
+| `gr-dispatch` | 为跨工作区的工程、投研与内容任务按风险分流，安排并行复核与人工放行 |
 | `gr-ob-fix-color-tags` | 用全角括号包裹 Obsidian 笔记中的十六进制颜色代码（`#FFFFFF` → `（#FFFFFF）`），避免被识别为标签；处理前会询问目标目录 |
 | `gr-ob-rm-prompts-formatter` | 批量删除 Obsidian 笔记开头的 YAML frontmatter，默认处理 `prompts/` 目录，可指定其他目录 |
 
@@ -62,6 +63,10 @@ npx skills remove -g --skill gr-search
 ### gr-content-review：只评内容，修改留给作者
 
 按承诺是否兑现、证据能否支撑结论、概念是否界定清晰且前后一致、立场与细节是否保留、读者能否读懂五个问题评审稿件。每轮最多三个优先项，每项写位置、问题、影响和最小修改，另列值得保留的表达与候选金句。配套零依赖文摘库脚本（[skills/gr-content-review/scripts/digest.py](skills/gr-content-review/scripts/digest.py)），以纯 Markdown + YAML frontmatter 在用户指定目录（可直接接入 Obsidian）沉淀金句、文摘与概念卡，支持查重入库、归属校验、按标签/概念/语句检索可复用条目与记录复用历史。本人写作的稿件只给修改方向，不替作者重写、不编造材料，也默认不未经确认写入文摘库。不打分、不预测爆款；排版、格式、去 AI 味、理论溯源和平台风险按问题转交对应 Skill。
+
+### gr-dispatch：跨工作区分流与并行调度
+
+在 AGY、Claude Code 或 Codex 会话中，按目标工作区的 `AGENTS.md` 处理工程开发、量化投研、论文核验和内容生产。用 `E1/E2/R1/R2/C1/C2` 指定候选流程。需要确认时，三行路由卡列出工作区、产物、并行安排、外发材料及其用途和提供方，以及首个停顿与放行条件。[工作流与配方](skills/gr-dispatch/SKILL.md)
 
 ### gr-chinese-typography-rules：统一格式时保留原意和技术内容
 
@@ -130,6 +135,7 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 │   ├── gr-chinese-typography-rules/
 │   ├── gr-content-ai-avoid/
 │   ├── gr-content-review/
+│   ├── gr-dispatch/
 │   ├── gr-ob-fix-color-tags/
 │   ├── gr-ob-rm-prompts-formatter/
 │   └── gr-search/
@@ -137,6 +143,7 @@ python3 "$GR/scripts/gr_search.py" config migrate-defaults --apply
 │   ├── gr-chinese-typography-rules/
 │   ├── gr-content-ai-avoid/
 │   ├── gr-content-review/
+│   ├── gr-dispatch/
 │   └── gr-search/
 └── prompts/                  # 个人提示词库，与 Skill 无关
 ```
