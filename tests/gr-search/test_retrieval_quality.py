@@ -86,6 +86,13 @@ def test_linked_evidence_is_not_a_menu(block):
     assert not render._link_menu(block)
 
 
+@pytest.mark.parametrize('age, expected', [(90, -0.10), (91, -0.20)])
+def test_strong_fresh_penalty_boundary(today, age, expected):
+    """守住 90 天的降权分界，防止边界当天提前进入最旧一档。"""
+    published = today - datetime.timedelta(days=age)
+    assert fusion._recency_bonus(published.isoformat(), strong=True) == pytest.approx(expected)
+
+
 def test_recency_decays_by_days_and_crosses_year_smoothly(today, monkeypatch):
     assert fusion._recency_bonus('2026-09-29') == pytest.approx(.03)
     assert fusion._recency_bonus('2026-08-30') == pytest.approx(.015)

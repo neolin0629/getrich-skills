@@ -308,10 +308,14 @@ def test_ruyi_card_ranks_first():
 def test_strong_fresh_demotes_stale_content():
     """问"今天最高气温"时，去年的同题报道带着完全错误的温度值——
     只加分不减分不够，必须把陈旧内容压到尾部。"""
+    import datetime
+
+    today = datetime.date.today()
+    last_year = today - datetime.timedelta(days=365)
     old = fusion.Merged(url="https://a.com", title="a", body="", site="a",
-                        sources={"doubao": 1}, publish="2019-05-01")
+                        sources={"doubao": 1}, publish=last_year.isoformat())
     new = fusion.Merged(url="https://b.com", title="b", body="", site="b",
-                        sources={"doubao": 2}, publish="2026-09-04")
+                        sources={"doubao": 2}, publish=today.isoformat())
     assert fusion.rank([old, new], _cfg(), fresh=True, strong_fresh=True)[0] is new
 
 
