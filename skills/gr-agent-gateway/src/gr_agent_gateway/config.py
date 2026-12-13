@@ -14,9 +14,9 @@ class GatewayError(ValueError):
 
 
 ROLES = {
-    "design_reviewer": ("codex", "gpt-6.2-astra", "high"),
+    "design_reviewer": ("codex", "gpt-6.3-astra", "high"),
     "implementer": ("codex", "gpt-6.2-sol", "medium"),
-    "code_reviewer": ("codex", "gpt-6.2-astra", "high"),
+    "code_reviewer": ("codex", "gpt-6.3-astra", "high"),
     "independent_reviewer": ("agy", "claude-opus-5-5-high", "inherit"),
 }
 EFFORTS = {"inherit", "low", "medium", "high", "xhigh", "max"}
@@ -152,14 +152,16 @@ class Config:
         roles = {}
         for name, (runtime, model, effort) in ROLES.items():
             given = data.get("roles", {}).get(name, {})
-            tier = given.get("service_tier", "default")
+            model = given.get("model", model)
+            astra = runtime == "codex" and model == "gpt-6.3-astra"
+            tier = given.get("service_tier", "fast" if astra else "default")
             if tier not in SERVICE_TIERS:
                 raise GatewayError(f"角色速度档位不支持：{name}")
             if runtime != "codex" and tier != "default":
                 raise GatewayError(f"仅 Codex 角色支持 service_tier：{name}")
             roles[name] = {
-                "runtime": runtime, "model": given.get("model", model),
-                "effort": given.get("effort", effort),
+                "runtime": runtime, "model": model,
+                "effort": given.get("effort", "high" if astra else effort),
                 "service_tier": tier,
                 "write": name == "implementer",
                 "enabled": given.get("enabled", runtime == "codex"),

@@ -1,8 +1,8 @@
 ---
 name: gr-content-ai-avoid
 description: |
-  写作或润色中文文章、社交平台笔记、口播稿和文案时，减少空泛套话与机械重复，保留事实、原意和作者风格。用户要求「去 AI 味」「别写得像 AI」时也用。提供表达规则与脚本复核，不鉴定作者是否使用 AI，不给 AI 概率或分数。技术文档、代码和普通任务答复不默认触发。
-  English trigger: write or humanize Chinese content while preserving facts and the author's voice.
+  仅在用户明确要求去除 AI 腔、点名本技能或目标渠道规则要求时使用。减少中文稿件中的空话与机械重复，保留原意和作者风格。不鉴定作者身份，不给 AI 概率或分数。
+  English trigger: humanize Chinese content on request or under explicit channel rules, preserving facts and the author’s voice.
 ---
 
 # gr-content-ai-avoid：中文表达去套路
@@ -11,7 +11,7 @@ description: |
 
 ## 适用范围
 
-- 中文文章、公众号、小红书、知乎、微博、口播稿、商业文案的创作与润色。
+- 仅在用户或渠道明确要求时，处理中文文章、公众号、小红书、知乎、微博、口播稿和商业文案。
 - 用户明确要求去 AI 味的短评论、回复或私信，采用轻量流程。
 - 学术、法律、合规等正式稿件仅在用户要求风格修改时使用，保留必要术语、论证结构、限定条件和披露。
 - 代码、技术文档、commit message、普通任务答复不默认使用。

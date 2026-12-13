@@ -38,14 +38,27 @@ def test_registered_in_marketplace_and_readme():
 
 
 def test_relative_links_resolve():
-    text = SKILL.read_text(encoding="utf-8")
-    for target in re.findall(r"\]\(([^)#]+)\)", text):
-        if not target.startswith(("http://", "https://")):
-            assert (SKILL_DIR / target).exists(), target
+    md_files = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
+    for md_file in md_files:
+        text = md_file.read_text(encoding="utf-8")
+        for target in re.findall(r"\]\(([^)#]+)\)", text):
+            if not target.startswith(("http://", "https://")):
+                assert (md_file.parent / target).resolve().exists(), f"{md_file.name} -> {target}"
 
 
 def test_output_template_fences_balanced():
-    assert SKILL.read_text(encoding="utf-8").count("```") % 2 == 0
+    md_files = [SKILL, *sorted((SKILL_DIR / "references").glob("*.md"))]
+    for md_file in md_files:
+        assert md_file.read_text(encoding="utf-8").count("```") % 2 == 0, md_file.name
+
+
+def test_skill_assets_and_sections_present():
+    assert (SKILL_DIR / "scripts" / "digest.py").is_file()
+    assert (SKILL_DIR / "references" / "concept-check.md").is_file()
+    assert (SKILL_DIR / "references" / "digest-library.md").is_file()
+    text = SKILL.read_text(encoding="utf-8")
+    for heading in ("## 评审五问", "## 金句提取与复用", "## 文摘库管理"):
+        assert heading in text, heading
 
 
 def test_acceptance_cases_well_formed():

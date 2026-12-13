@@ -18,6 +18,7 @@
         "./skills/gr-chinese-typography-rules",
         "./skills/gr-content-ai-avoid",
         "./skills/gr-content-review",
+        "./skills/gr-dispatch",
         "./skills/gr-ob-fix-color-tags",
         "./skills/gr-ob-rm-prompts-formatter",
         "./skills/gr-search"
