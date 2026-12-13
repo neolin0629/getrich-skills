@@ -4,7 +4,7 @@
 
 ## 本地 Agent Gateway
 
-仓库还提供一个独立安装的 macOS 命令行工具。你在 AGY 提需求，Astra 审核设计，AGY 汇总并展示定稿。你在本地终端批准后，Sol 开发，另一个 Astra 会话复审代码。后续修改可以续接同一批次，用 `watch` 在另一个终端查看进度。[安装与使用](skills/gr-agent-gateway/README.md) · [AGY 工作流](skills/gr-agent-gateway/AGY.md) · [真机验收记录](skills/gr-agent-gateway/scripts/PROBES.md)
+仓库还提供一个独立安装的 macOS 命令行工具。你在 AGY 提需求，设计审核角色评审方案，AGY 汇总并展示定稿。你在本地终端批准后，开发角色实施，独立的复审角色检查代码。后续修改可以续接同一批次，用 `watch` 在另一个终端查看进度。[安装与使用](skills/gr-agent-gateway/README.md) · [AGY 工作流](skills/gr-agent-gateway/AGY.md) · [真机验收记录](skills/gr-agent-gateway/scripts/PROBES.md)
 
 ## 安装 Skill
 

@@ -244,7 +244,7 @@ def test_fences_and_in_closure_links_with_anchors(tmp_path):
 
 def test_workflows_triggers_gates_and_recipes(capsys, tmp_path):
     requirements = {
-        "E1": ("公开 API", "show-spec", "approve", "get_batch", "才派 Sol"),
+        "E1": ("公开 API", "show-spec", "approve", "get_batch", "才派 `implementer`"),
         "E2": ("单模块", "完整隔离", "停止该分支", "实际完成的独立审查通道数"),
         "R1": ("因子", "用户确认口径后", "`E1` 代码批准不放行交易", "模拟盘", "小资金实盘", "单独明确授权"),
         "R2": ("论文 PDF", "用户明确批准路径与双链清单后", "才写入正式目录"),
@@ -392,7 +392,8 @@ def check_codex_review_command(command, tmp_path):
         "-c", 'approval_policy="never"',
         "-c", 'web_search="disabled"',
         "-c", 'model_reasoning_effort="high"',
-        "-m", "gpt-6.2-astra", "-",
+        "-c", 'service_tier="fast"',
+        "-m", "gpt-6.3-astra", "-",
     ]
     assert tomllib.loads(argv[argv.index("mcp_servers={}") + 2]) == {
         "projects": {str(worktree): {"trust_level": "untrusted"}},

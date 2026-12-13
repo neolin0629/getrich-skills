@@ -265,6 +265,31 @@ def test_readonly_commands_before_store_initialization(fixture):
     assert not db_path.exists()
 
 
+def test_astra_defaults_and_role_overrides(fixture):
+    cfg, repo = fixture
+    from gr_agent_gateway.adapter import invocation
+
+    original = cfg.read_text()
+    cfg.write_text(original + '\n[roles.implementer]\nmodel = "gpt-6.3-astra"\n')
+    defaults = Config.load(cfg)
+    for name in ("design_reviewer", "code_reviewer", "implementer"):
+        role = defaults.roles[name]
+        assert role["model"] == "gpt-6.3-astra"
+        assert role["effort"] == "high"
+        assert role["service_tier"] == "fast"
+        argv, _ = invocation(defaults, role, str(repo), None, "hi", cfg.parent / "m")
+        assert 'service_tier="fast"' in argv
+        assert 'model_reasoning_effort="high"' in argv
+    assert defaults.roles["independent_reviewer"]["service_tier"] == "default"
+
+    cfg.write_text(original + '\n[roles.design_reviewer]\neffort = "low"\nservice_tier = "default"\n'
+                   + '\n[roles.code_reviewer]\nmodel = "alternative"\n')
+    custom = Config.load(cfg)
+    assert custom.roles["design_reviewer"]["effort"] == "low"
+    assert custom.roles["design_reviewer"]["service_tier"] == "default"
+    assert custom.roles["code_reviewer"]["service_tier"] == "default"
+
+
 def test_service_tier_and_opt_in_agy_opus_reviewer(fixture):
     cfg, repo = fixture
     from gr_agent_gateway.adapter import invocation

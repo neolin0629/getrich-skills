@@ -1,6 +1,6 @@
 # GR Agent Gateway
 
-AGY 通过本地 MCP 串行派发两位 Astra 审核者与 Sol 开发者。SQLite 保存批次、批准、会话和运行结果。已完成的批次可从另一条 AGY 对话继续。正在执行的子进程由发起它的 stdio 连接管理。
+AGY 通过本地 MCP 串行派发设计审核、开发与代码复审角色，实际模型以批次为准。SQLite 保存批次、批准、会话和运行结果。已完成的批次可从另一条 AGY 对话继续。正在执行的子进程由发起它的 stdio 连接管理。
 
 ## 第一次运行
 
@@ -34,7 +34,7 @@ agy mcp add gr-agent-gateway "$GATEWAY_BIN" serve
 
 ## 批准、旁观和接手
 
-本版通过独立终端批准。先在目标机器验证主 AGY 的 shell 无法修改 Gateway 配置和状态、无法自行登记批准，且 Sol 只能向获准目录写入。验证通过后，在受保护配置中设置 `local_boundary_verified = true`。该字段是操作者对已验证边界的声明。本机 AGY 1.5.18 的临时测试中，配置逐次 Ask 后仍出现无人点击就写入批准的情况。Gateway 因此取消了 MCP 批准入口，旧的 `approval_mode = "agy_ask"` 配置也回退到本地批准。
+本版通过独立终端批准。先在目标机器验证主 AGY 的 shell 无法修改 Gateway 配置和状态、无法自行登记批准，且开发角色只能向获准目录写入。验证通过后，在受保护配置中设置 `local_boundary_verified = true`。该字段是操作者对已验证边界的声明。本机 AGY 1.5.18 的临时测试中，配置逐次 Ask 后仍出现无人点击就写入批准的情况。Gateway 因此取消了 MCP 批准入口，旧的 `approval_mode = "agy_ask"` 配置也回退到本地批准。
 
 在管理终端将 `GATEWAY_BIN` 设为注册 MCP 时使用的同一个受保护绝对路径。仅当 Gateway 项目与虚拟环境均位于对 Agent 不可写的受保护目录时，才可用 `uv run agent-gateway` 执行本地管理命令。
 
@@ -77,7 +77,7 @@ uv run --locked python scripts/check_host_wait.py --seconds 1200 --silent
 
 初始软等待为 20 秒。日常任务预计持续数分钟时，可在 AGY 受保护的 MCP 配置中为 Gateway 条目设 `"timeoutSeconds": 1260`，同时在 Gateway 的 TOML 设 `soft_wait_seconds = 1200`。本机在该宿主时限下，成功完成一次开启进度通知的 20 分钟 MCP 等待探针。通常只需一次派发，超过软窗口时用同一个 `run_id` 续等。宿主时限未知时保留初始短窗口。
 
-Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast`），默认关闭 `fast` 避免静默消耗双倍额度。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
+Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast`）。`gpt-6.3-astra` 未指定推理强度和档位时使用 `high` 和 `fast`，其他模型保留原默认值。快速档会增加额度消耗，可显式选择 `default`。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
 
 `independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-carbon-high`）。因 AGY 1.5.18 初始化时仍会启动发现到的 MCP 服务，且其权限引擎暂不拦截 `search_web` 等工具，需由操作者确认本机全局 MCP 及目标代码库均受信任后，在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 拒绝 `mcp(*)`、`write_file(*)`、`command(*)`、`read_url(*)`、`execute_url(*)`、`download_url(*)`，拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json` 以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`，并对同一工作树的 AGY 运行与自动写回合、人工接手实施双向互斥。
 

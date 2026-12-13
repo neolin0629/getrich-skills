@@ -78,7 +78,8 @@ codex exec --ephemeral --ignore-user-config --ignore-rules --strict-config \
   -c 'approval_policy="never"' \
   -c 'web_search="disabled"' \
   -c 'model_reasoning_effort="high"' \
-  -m gpt-6.2-astra - < prompt.txt
+  -c 'service_tier="fast"' \
+  -m gpt-6.3-astra - < prompt.txt
 ```
 
 外层沙盒阻止执行或禁止提权、禁网导致模型不可用、CLI 不支持所需参数时，停止该分支并报告实际完成的独立审查通道数。仅内置 `code-review` 完成为一路。仅主会话顺序核查时为零路，标明「单会话自查」。

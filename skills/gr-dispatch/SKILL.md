@@ -1,7 +1,7 @@
 ---
 name: gr-dispatch
 description: |
-  在 AGY、Claude Code 或 Codex 交互会话中，按风险为工程开发、量化投研、论文核验和内容生产分流，并安排并行复核与人工放行。用户要求「任务分流」「跨仓调度」「并行复核」，或明确说 E1、E2、R1、R2、C1、C2（如 /e1、走 E2）时使用。
+  仅在用户要求「任务分流」「跨仓调度」「并行复核」，或明确说 E1、E2、R1、R2、C1、C2（如 /e1、走 E2）时使用。
   English trigger: route a cross-workspace task, coordinate parallel reviews, or start an explicit E1, E2, R1, R2, C1, or C2 workflow.
 ---
 
@@ -32,8 +32,8 @@ description: |
 ### E1 核心架构与高风险工程流
 
 - **触发条件** — 跨包或跨模块改动、DDL 或迁移、回测／信号／交易与资金核心、公开 API 契约、安全或并发边界变更。
-- **执行链路** — 先确认当前宿主已注册可调用的 `gr-agent-gateway`，对齐设计契约，涉量化先读 `quant-guardrails`。按 Gateway 用 `open_batch` 建批，续批用 `list_batches` 后 `open_batch(..., create=false)` 或 `get_batch`。用 `save_material` 按 `expected_version` 保存 `spec`、`requirements`、`acceptance`、`allowed_paths`。用 `run_role` 派 `design_reviewer`（Astra），高危公开契约按需在定稿前派 `independent_reviewer`。推理强度用 `effort`（如 `effort="high"`），`service_tier="fast"` 沿用部署配置或经当次加速确认。将采纳的需求变更写回约束材料，定稿记录 `Closed Decisions`。获批后派 `implementer`（Sol）开发并跑全套检查，检查返回的 `drift`，再派 `code_reviewer`（Astra）复审累计 Diff。`allowed_paths` 用于写后 `out_of_scope` 检测，OS 写入隔离由宿主沙盒负责。发现越界或重叠先告知，保留用户原有改动。
-- **硬停顿与放行** — Gateway 不可调用时停在设计阶段。新项目若未登记，提示操作者在受保护的 Gateway `config.toml` 的 `[projects]` 手动补一行路径，登记且确认可调用后续行。定稿展示标题、批次 ID、版本与 `allowed_paths`。任一约束材料变动均须重批。操作者在独立本地终端用已注册的受保护 `agent-gateway` 执行 `show-spec BATCH_ID` 和 `approve BATCH_ID SPEC_VERSION`，主端调用 `get_batch(batch_id)` 核实最新范围已获批准后才派 Sol。
+- **执行链路** — 先确认当前宿主已注册可调用的 `gr-agent-gateway`，对齐设计契约，涉量化先读 `quant-guardrails`。按 Gateway 用 `open_batch` 建批，续批用 `list_batches` 后 `open_batch(..., create=false)` 或 `get_batch`。用 `save_material` 按 `expected_version` 保存 `spec`、`requirements`、`acceptance`、`allowed_paths`。用 `run_role` 派 `design_reviewer`，高危公开契约按需在定稿前派 `independent_reviewer`。推理强度用 `effort`（如 `effort="high"`），`service_tier="fast"` 沿用部署配置或经当次加速确认。将采纳的需求变更写回约束材料，定稿记录 `Closed Decisions`。获批后派 `implementer`开发并跑全套检查，检查返回的 `drift`，再派 `code_reviewer`复审累计 Diff。`allowed_paths` 用于写后 `out_of_scope` 检测，OS 写入隔离由宿主沙盒负责。发现越界或重叠先告知，保留用户原有改动。
+- **硬停顿与放行** — Gateway 不可调用时停在设计阶段。新项目若未登记，提示操作者在受保护的 Gateway `config.toml` 的 `[projects]` 手动补一行路径，登记且确认可调用后续行。定稿展示标题、批次 ID、版本与 `allowed_paths`。任一约束材料变动均须重批。操作者在独立本地终端用已注册的受保护 `agent-gateway` 执行 `show-spec BATCH_ID` 和 `approve BATCH_ID SPEC_VERSION`，主端调用 `get_batch(batch_id)` 核实最新范围已获批准后才派 `implementer`。
 
 ### E2 敏捷开发与工具流
 
