@@ -270,7 +270,6 @@ def test_astra_defaults_and_role_overrides(fixture):
     from gr_agent_gateway.adapter import invocation
 
     original = cfg.read_text()
-    cfg.write_text(original + '\n[roles.implementer]\nmodel = "gpt-6.3-astra"\n')
     defaults = Config.load(cfg)
     for name in ("design_reviewer", "code_reviewer", "implementer"):
         role = defaults.roles[name]
@@ -298,7 +297,9 @@ def test_service_tier_and_opt_in_agy_opus_reviewer(fixture):
     base_cfg = Config.load(cfg)
     assert base_cfg.roles["independent_reviewer"]["model"] == "claude-opus-5-5-high"
     assert base_cfg.roles["independent_reviewer"]["enabled"] is False
-    assert base_cfg.roles["implementer"]["service_tier"] == "default"
+    assert base_cfg.roles["implementer"]["model"] == "gpt-6.3-astra"
+    assert base_cfg.roles["implementer"]["effort"] == "high"
+    assert base_cfg.roles["implementer"]["service_tier"] == "fast"
 
     # 开启 allow_agy_subagent 后允许派发，但工作树存在项目级 MCP/hooks 时仍被拒绝。
     cfg.write_text("allow_agy_subagent = true\n" + cfg.read_text())
@@ -306,13 +307,13 @@ def test_service_tier_and_opt_in_agy_opus_reviewer(fixture):
     assert enabled_cfg.roles["independent_reviewer"]["enabled"] is True
 
     # 验证 Codex service_tier 参数构造与单次覆盖不破坏会话续接。
-    argv_default, _ = invocation(enabled_cfg, enabled_cfg.roles["implementer"], str(repo), None, "hi", cfg.parent / "m")
-    assert not any(a.startswith("service_tier=") for a in argv_default)
-    argv_fast, _ = invocation(
-        enabled_cfg, {**enabled_cfg.roles["implementer"], "service_tier": "fast"},
+    argv_fast, _ = invocation(enabled_cfg, enabled_cfg.roles["implementer"], str(repo), None, "hi", cfg.parent / "m")
+    assert 'service_tier="fast"' in argv_fast
+    argv_default, _ = invocation(
+        enabled_cfg, {**enabled_cfg.roles["implementer"], "service_tier": "default"},
         str(repo), None, "hi", cfg.parent / "m",
     )
-    assert 'service_tier="fast"' in argv_fast
+    assert not any(a.startswith("service_tier=") for a in argv_default)
     argv_agy, _ = invocation(enabled_cfg, enabled_cfg.roles["independent_reviewer"], str(repo), None, "hi", cfg.parent / "m")
     agy_settings = json.loads(argv_agy[argv_agy.index("--settings") + 1])
     assert agy_settings["permissions"]["deny"] == [
