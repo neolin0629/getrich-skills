@@ -79,8 +79,8 @@ uv run --locked python scripts/check_host_wait.py --seconds 1200 --silent
 
 Codex 角色支持在部署配置或单次 `run_role` 中设置 `service_tier`（`default` / `fast`）。`gpt-6.3-astra` 未指定推理强度和档位时使用 `high` 和 `fast`，其他模型保留原默认值。快速档会增加额度消耗，可显式选择 `default`。角色启用状态和默认档位按 Gateway 当前加载的部署配置生效。写回合和人工接手在开始时固定其材料版本的 `allowed_paths`。每行填写一个区分大小写的 POSIX 相对路径或 glob，目录规则以 `/` 结尾。越界路径记录在 `drift.out_of_scope` 并自动提示给 AGY 与 `code_reviewer`。
 
-`independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-carbon-high`）。因 AGY 1.5.18 初始化时仍会启动发现到的 MCP 服务，且其权限引擎暂不拦截 `search_web` 等工具，需由操作者确认本机全局 MCP 及目标代码库均受信任后，在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 拒绝 `mcp(*)`、`write_file(*)`、`command(*)`、`read_url(*)`、`execute_url(*)`、`download_url(*)`，拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json` 以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`，并对同一工作树的 AGY 运行与自动写回合、人工接手实施双向互斥。
+`independent_reviewer` 默认关闭，默认模型为 AGY 内置的 `claude-opus-5-5-high`（也可配置为 `gemini-4-neon-high`）。因 AGY（已在 1.5.18 及 1.5.30 实测复现）初始化时仍会启动发现到的 MCP 服务，且其权限引擎暂不拦截 `search_web` 等工具，需由操作者确认本机全局 MCP 及目标代码库均受信任后，在配置中显式设置 `allow_agy_subagent = true` 与 `roles.independent_reviewer.enabled = true` 方可开启。Gateway 拒绝 `mcp(*)`、`write_file(*)`、`command(*)`、`read_url(*)`、`execute_url(*)`、`download_url(*)`，拦截 `.agents`、`.agent`、`_agents`、`_agent` 及其 `plugins/*/` 下的 `mcp_config.json` 和 `hooks.json` 以及 `.gemini/` 下的 `settings.json`、`mcp_config.json` 和 `hooks.json`，并对同一工作树的 AGY 运行与自动写回合、人工接手实施双向互斥。
 
 ### 本机试跑记录
 
-Codex CLI 0.172.0 与 AGY CLI 1.5.18 已在一次性工作区验证。真实 AGY 派发 Astra 设计审核、两轮 Sol 开发和 Astra 代码复审。Sol 保留原生会话，最终复审和 AGY 汇总能同时看到开发与接手产生的修改。Codex 的用户、项目和插件 MCP 均通过实际启动及调用的正反对照。交互式 AGY 在 MCP 长调用中收到 Esc 后发送了请求取消，Gateway 在宽限结束后清理了测试写进程组。测试环境、批准边界与计时数据见[真机验收记录](scripts/PROBES.md)。
+Codex CLI 0.177.4 与 AGY CLI 1.5.30 已于 2026-12-14 在一次性工作区完成复测。真实 AGY 1.5.30 派发默认 `gpt-6.3-astra (high, fast)` 的设计审核、两轮开发续接与代码复审，四轮均成功；`implementer` 保留原生会话，最终复审与 AGY 汇总覆盖两轮开发改动及人工接手改动，原有脏文件保持原样。Codex 的用户、项目和插件 MCP 隔离与 AGY 1.5.30（`gemini-4-neon-high`）启动边界均已通过正反对照；交互式 Esc 取消与 20 分钟长等待见 1.5.18 历史基线。详细数据见[真机验收记录](scripts/PROBES.md)。

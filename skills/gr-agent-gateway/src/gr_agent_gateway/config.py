@@ -15,7 +15,7 @@ class GatewayError(ValueError):
 
 ROLES = {
     "design_reviewer": ("codex", "gpt-6.3-astra", "high"),
-    "implementer": ("codex", "gpt-6.2-sol", "medium"),
+    "implementer": ("codex", "gpt-6.3-astra", "high"),
     "code_reviewer": ("codex", "gpt-6.3-astra", "high"),
     "independent_reviewer": ("agy", "claude-opus-5-5-high", "inherit"),
 }

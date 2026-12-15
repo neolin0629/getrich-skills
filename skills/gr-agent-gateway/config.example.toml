@@ -17,16 +17,16 @@ effort = "high"
 service_tier = "fast"
 
 [roles.implementer]
-model = "gpt-6.2-sol"
-effort = "medium"
-service_tier = "default"  # 可设为 "fast" 提速（2x 额度消耗），或单次调用时通过 run_role 覆盖
+model = "gpt-6.3-astra"
+effort = "high"
+service_tier = "fast"  # 可设为 "default" 降低额度消耗，或单次调用时通过 run_role 覆盖
 
 [roles.code_reviewer]
 model = "gpt-6.3-astra"
 effort = "high"
 service_tier = "fast"
 
-# AGY 1.5.18 初始化时会启动发现到的 MCP 服务。仅在 allow_agy_subagent = true 且目标工作树无项目级 MCP/hooks 时启用。
+# AGY（已在 1.5.18 / 1.5.30 实测）初始化时会启动发现到的 MCP 服务。仅在 allow_agy_subagent = true 且目标工作树无项目级 MCP/hooks 时启用。
 [roles.independent_reviewer]
 model = "claude-opus-5-5-high"
 effort = "inherit"

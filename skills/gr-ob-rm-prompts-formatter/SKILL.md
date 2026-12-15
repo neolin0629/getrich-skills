@@ -1,18 +1,16 @@
 ---
 name: gr-ob-rm-prompts-formatter
-description: |
-  批量删除 Obsidian 笔记开头的 YAML frontmatter（Obsidian 属性区，`---` 包起来的那段），只保留正文。默认处理 prompts/ 目录下的 .md 文件，可指定其他目录。适用于 macOS / Linux。
-  触发方式：/gr-ob-rm-prompts-formatter、/删除 frontmatter、/清理属性、「remove frontmatter」
+description: "批量删除 Obsidian 笔记开头的 YAML frontmatter（文档首部由三连横线包裹的属性区），仅保留正文。默认处理 prompts/ 下的 .md 文件，可指定目录。触发方式：/gr-ob-rm-prompts-formatter、/删除 frontmatter、/清理属性、remove frontmatter。"
 ---
 
 # gr-ob-rm-prompts-formatter：批量删除 frontmatter
 
 删除指定目录下 Markdown 文件开头的 YAML frontmatter，只保留正文。
 
-**这是破坏性操作，执行前必须做两件事：**
+## 执行前确认（破坏性操作边界）
 
-1. 确认要处理的目标目录（默认 `prompts/`），避免误选全局目录。
-2. 确认目录在 Git 托管中且工作区干净，或预先完成备份。执行后用 `git diff` 复查。
+1. 若用户尚未明确目标目录，先确认目录（默认 `prompts/`），避免误选上级或全局目录；已明确指定时直接预览该目录。
+2. 确认目录受 Git 托管且工作区干净，或已有可恢复备份；先预览命中文件，经用户确认后再原地删除，执行后用 `git diff` 复查。
 
 ## 处理规则
 
