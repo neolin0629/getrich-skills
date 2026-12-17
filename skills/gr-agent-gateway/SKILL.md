@@ -1,6 +1,7 @@
 ---
 name: gr-agent-gateway
 description: "用户要求通过 gr-agent-gateway 建批、续批、派发角色、调整批次或复审时使用。仅要求加速或一般代码修改不触发。保留定稿批准、白名单检查与累计差异复审。"
+version: 1.0.0
 ---
 
 # GR Agent Gateway 调度规范

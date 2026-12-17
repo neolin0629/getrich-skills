@@ -3,8 +3,7 @@ name: gr-chinese-typography-rules
 description: |
   检查或统一简体中文文本的排版：中英文间距、全半角标点、引号、括号、数字与单位、日期时间、区间与千位分隔符。用户要求中文排版校对、格式规范化、发布前排版检查，或要求按统一排版规范产出中文稿件时使用。只处理排版，不改写观点、语气和内容结构；受保护内容原样保留。
   English trigger: check or normalize Simplified Chinese typography and punctuation.
-metadata:
-  version: "1.2.1"
+version: 1.2.1
 ---
 
 # 中文排版规则

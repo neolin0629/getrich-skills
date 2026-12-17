@@ -23,7 +23,7 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)\s*#*\s*$")
 
 
 def frontmatter(content):
-    # 只接受两字段契约所需的 YAML 子集，不解析隐式类型或任意 YAML 对象。
+    # 只接受三字段契约所需的 YAML 子集，不解析隐式类型或任意 YAML 对象。
     lines = content.split("\n")
     assert lines[0] == "---" and "---" in lines[1:]
     header = lines[1:lines.index("---", 1)]
@@ -65,7 +65,7 @@ def frontmatter(content):
             assert re.fullmatch(r"'(?:[^']|'')*'", value), "非法单引号标量"
             value = value[1:-1].replace("''", "'")
         else:
-            assert re.fullmatch(r"[\w-]+(?: +[\w-]+)*", value), "非法普通标量"
+            assert re.fullmatch(r"[\w.-]+(?: +[\w.-]+)*", value), "非法普通标量"
         fields[key] = value
     return fields
 
@@ -168,8 +168,9 @@ def heading_anchors(prose):
 
 def test_frontmatter_strict_and_matches_directory():
     fields = frontmatter(SKILL.read_text(encoding="utf-8"))
-    assert fields.keys() == {"name", "description"}
+    assert fields.keys() == {"name", "description", "version"}
     assert fields["name"] == SKILL_NAME == "gr-dispatch"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", fields["version"])
     description = fields["description"]
     chinese, separator, english = description.partition("English trigger:")
     assert re.search(r"[\u4e00-\u9fff]", chinese)

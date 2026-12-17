@@ -1,6 +1,7 @@
 ---
 name: gr-ob-rm-prompts-formatter
 description: "批量删除 Obsidian 笔记开头的 YAML frontmatter（文档首部由三连横线包裹的属性区），仅保留正文。默认处理 prompts/ 下的 .md 文件，可指定目录。触发方式：/gr-ob-rm-prompts-formatter、/删除 frontmatter、/清理属性、remove frontmatter。"
+version: 1.0.1
 ---
 
 # gr-ob-rm-prompts-formatter：批量删除 frontmatter

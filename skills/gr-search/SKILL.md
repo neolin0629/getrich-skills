@@ -4,8 +4,7 @@ description: >
   用户要求联网查资料、核实最新事实、搜索图片、抓取网页或追问 gr-search 结果时使用。
   默认并行检索豆包和 Parallel，融合中文、英文与长尾来源。本地搜索、一般概念和纯文本改写无需触发。
 allowed-tools: Bash(python3:*), Bash(parallel-cli:*)
-metadata:
-  version: "1.3.0"
+version: 1.3.1
 ---
 
 # gr-search

@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "GetRich skills for web search, Chinese content creation, and Obsidian note processing.",
-    "version": "0.1.0"
+    "version": "1.0.0"
   },
   "plugins": [
     {

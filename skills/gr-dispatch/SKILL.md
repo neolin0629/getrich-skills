@@ -3,6 +3,7 @@ name: gr-dispatch
 description: |
   仅在用户要求「任务分流」「跨仓调度」「并行复核」，或明确说 E1、E2、R1、R2、C1、C2（如 /e1、走 E2）时使用。
   English trigger: route a cross-workspace task, coordinate parallel reviews, or start an explicit E1, E2, R1, R2, C1, or C2 workflow.
+version: 1.0.1
 ---
 
 # gr-dispatch：任务分流与并行调度

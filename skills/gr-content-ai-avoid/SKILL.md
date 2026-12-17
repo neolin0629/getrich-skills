@@ -3,6 +3,7 @@ name: gr-content-ai-avoid
 description: |
   仅在用户明确要求去除 AI 腔、点名本技能或目标渠道规则要求时使用。减少中文稿件中的空话与机械重复，保留原意和作者风格。不鉴定作者身份，不给 AI 概率或分数。
   English trigger: humanize Chinese content on request or under explicit channel rules, preserving facts and the author’s voice.
+version: 1.3.1
 ---
 
 # gr-content-ai-avoid：中文表达去套路

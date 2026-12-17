@@ -27,6 +27,7 @@ def test_frontmatter_name_matches_directory():
     meta = frontmatter(SKILL.read_text(encoding="utf-8"))
     assert meta["name"] == SKILL_DIR.name
     assert "English trigger:" in meta["description"]
+    assert re.fullmatch(r"\d+\.\d+\.\d+", meta["version"])
 
 
 def test_registered_in_marketplace_and_readme():

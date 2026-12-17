@@ -3,6 +3,7 @@ name: gr-content-review
 description: |
   评审中文文章、社交平台笔记和长文的内容质量：标题与开头的承诺是否兑现，事实与推理能否支撑结论，概念是否界定清晰且前后一致，作者立场和细节是否保留，目标读者能否读懂并愿意阅读、收藏或认同。输出最多三个优先项，每项写位置、问题、影响和最小修改；同时提取值得保留的表达与候选金句，并基于个人文摘库推荐可复用金句与管理入库。用户要求「评审」「审稿」「帮我看看这篇」「发布前看一遍内容」「概念检查」「提取金句」「文摘库」时使用。不改写全文，不做排版、格式、去 AI 味或平台风险检查，不打分、不预测爆款。
   English trigger: review a Chinese content draft for substance, concept clarity, and reusable quotes, returning at most three prioritized fixes.
+version: 1.1.0
 ---
 
 # gr-content-review：内容评审
