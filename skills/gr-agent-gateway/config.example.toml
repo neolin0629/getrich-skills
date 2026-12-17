@@ -26,7 +26,7 @@ model = "gpt-6.3-astra"
 effort = "high"
 service_tier = "fast"
 
-# AGY（已在 1.5.18 / 1.5.30 实测）初始化时会启动发现到的 MCP 服务。仅在 allow_agy_subagent = true 且目标工作树无项目级 MCP/hooks 时启用。
+# AGY 初始化时会启动发现到的 MCP 服务。仅在 allow_agy_subagent = true 且目标工作树无项目级 MCP/hooks 时启用。
 [roles.independent_reviewer]
 model = "claude-opus-5-5-high"
 effort = "inherit"
